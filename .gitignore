@@ -1,1 +1,10 @@
-###
+# build artifacts
+mtz_phoenix
+mtz_phoenix_api
+mtz_phoenix_consumer
+*.exe
+*.test
+*.out
+
+# local env
+.env
