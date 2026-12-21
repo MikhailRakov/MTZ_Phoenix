@@ -17,6 +17,7 @@ type Metrics struct {
 	tasksFailed  atomic.Int64
 	tasksRetry   atomic.Int64
 	tasksDead    atomic.Int64
+	consumed     atomic.Int64
 
 	processCount atomic.Int64
 	processSumNs atomic.Int64
@@ -55,6 +56,9 @@ func (m *Metrics) IncRetry() { m.tasksRetry.Add(1) }
 // IncDead — задача отправлена в DLQ.
 func (m *Metrics) IncDead() { m.tasksDead.Add(1) }
 
+// IncConsumed — консьюмер получил сообщение из очереди (rate() = скорость потребления).
+func (m *Metrics) IncConsumed() { m.consumed.Add(1) }
+
 // ObserveProcessing — наблюдение времени обработки задачи.
 func (m *Metrics) ObserveProcessing(d time.Duration) {
 	sec := d.Seconds()
@@ -77,6 +81,7 @@ type QueueStat struct {
 	Queue     string
 	Messages  int
 	Consumers int
+	Unacked   int // неподтверждённые сообщения (в обработке у консьюмеров)
 }
 
 // QueueSnapshot — последний снимок очередей (обновляется консьюмером).
@@ -97,6 +102,24 @@ func (q *QueueSnapshot) Set(s QueueStat) {
 	q.mu.Unlock()
 }
 
+// Unacked — текущее число неподтверждённых сообщений очереди (для консьюмера).
+func (q *QueueSnapshot) Unacked(queue string) int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.stats[queue].Unacked
+}
+
+// SetUnacked — обновить только число неподтверждённых сообщений очереди
+// (сохраняя сообщения/консьюмеров из последнего QueueInspect).
+func (q *QueueSnapshot) SetUnacked(queue string, unacked int) {
+	q.mu.Lock()
+	s := q.stats[queue]
+	s.Queue = queue
+	s.Unacked = unacked
+	q.stats[queue] = s
+	q.mu.Unlock()
+}
+
 // WritePrometheus — текстовый формат Prometheus.
 func (m *Metrics) WritePrometheus(w *strings.Builder, qs *QueueSnapshot) {
 	writeGauge := func(name, help string, v int64) {
@@ -110,6 +133,7 @@ func (m *Metrics) WritePrometheus(w *strings.Builder, qs *QueueSnapshot) {
 	writeCounter("impedance_tasks_failed_total", "Число проваленных задач", m.tasksFailed.Load())
 	writeCounter("impedance_tasks_retried_total", "Число повторных попыток обработки", m.tasksRetry.Load())
 	writeCounter("impedance_tasks_dead_total", "Число задач, отправленных в DLQ", m.tasksDead.Load())
+	writeCounter("impedance_consumer_messages_total", "Число сообщений, полученных консьюмером (rate = скорость потребления)", m.consumed.Load())
 	_ = writeGauge
 
 	m.histMu.Lock()
@@ -142,6 +166,11 @@ func (m *Metrics) WritePrometheus(w *strings.Builder, qs *QueueSnapshot) {
 		for _, n := range names {
 			s := qs.stats[n]
 			fmt.Fprintf(w, "impedance_queue_consumers{queue=%q} %d\n", s.Queue, s.Consumers)
+		}
+		fmt.Fprintf(w, "# HELP impedance_queue_unacked Неподтверждённых сообщений в очереди\n# TYPE impedance_queue_unacked gauge\n")
+		for _, n := range names {
+			s := qs.stats[n]
+			fmt.Fprintf(w, "impedance_queue_unacked{queue=%q} %d\n", s.Queue, s.Unacked)
 		}
 		qs.mu.Unlock()
 	}

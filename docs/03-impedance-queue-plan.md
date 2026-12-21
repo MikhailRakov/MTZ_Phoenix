@@ -91,7 +91,10 @@ RabbitMQ и отдельный консьюмер, изолировав тяжё
 - **Метрики**: endpoint `/metrics` в API (Prometheus text format, без внешней зависимости или
   `prometheus/client_golang`): `impedance_queue_messages`, `impedance_queue_consumers`,
   `impedance_queue_unacked`, `impedance_consumer_processing_seconds` (histogram),
-  `impedance_tasks_total{status}`. Consumer периодически вызывает `QueueInspect` и пишет gauge.
+  `impedance_tasks_total{status}`. Consumer периодически вызывает `QueueInspect` и пишет gauge
+  (messages/consumers); `impedance_queue_unacked` считается в процессе консьюмера: +1 при получении
+  доставки, −1 после ack/nack (QueueInspect в amqp091 не отдаёт unacked, поэтому точное значение
+  знает только сам консьюмер; при prefetch=1 это 0/1).
   Логирование — через `pkg/logging` (logrus): task_id, длительность, статус; без секретов.
   Алерт на рост очереди — описать в README/конфиге (порог, напр. > 100 сообщений).
 

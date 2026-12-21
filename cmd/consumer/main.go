@@ -194,7 +194,7 @@ func consumeSession(ctx context.Context, cfg config.Config, queue string, proc *
 			case <-ticker.C:
 				for _, q := range []string{queue, rabbitmq.QueueRetry, rabbitmq.QueueDead} {
 					if st, err := rabbitmq.InspectQueue(inspectCh, q); err == nil {
-						qs.Set(api.QueueStat{Queue: q, Messages: st.Messages, Consumers: st.Consumers})
+						qs.Set(api.QueueStat{Queue: q, Messages: st.Messages, Consumers: st.Consumers, Unacked: qs.Unacked(q)})
 					}
 				}
 			}
@@ -217,7 +217,10 @@ func consumeSession(ctx context.Context, cfg config.Config, queue string, proc *
 			if !ok {
 				return errors.New("поток доставок закрыт")
 			}
+			metrics.IncConsumed()
+			qs.SetUnacked(queue, qs.Unacked(queue)+1)
 			handleDelivery(ctx, d, proc, pub, metrics, logger)
+			qs.SetUnacked(queue, qs.Unacked(queue)-1)
 		}
 	}
 }

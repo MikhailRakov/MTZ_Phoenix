@@ -449,3 +449,18 @@ func TestCreateTaskS3MessageParams(t *testing.T) {
 		t.Errorf("сообщение: %+v", msg)
 	}
 }
+
+// Метрика неподтверждённых сообщений присутствует и отражает снимок очереди.
+func TestMetricsUnacked(t *testing.T) {
+	s, _, _ := testServer(t)
+	s.Queue.Set(QueueStat{Queue: "impedance_queue", Messages: 3, Consumers: 1})
+	s.Queue.SetUnacked("impedance_queue", 2)
+	w := doJSON(t, s.Handler(), "GET", "/api/impedance/metrics", nil)
+	body := w.Body.String()
+	if !strings.Contains(body, `impedance_queue_unacked{queue="impedance_queue"} 2`) {
+		t.Errorf("нет impedance_queue_unacked: %s", body)
+	}
+	if !strings.Contains(body, `impedance_queue_messages{queue="impedance_queue"} 3`) {
+		t.Errorf("потеряны сообщения: %s", body)
+	}
+}

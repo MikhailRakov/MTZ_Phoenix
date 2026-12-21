@@ -103,7 +103,10 @@ curl -N localhost:8081/api/impedance/tasks/demo-1/events
   `X-Callback-Secret`; ошибка доставки логируется, но задачу не отменяет).
 - Метрики Prometheus на `METRICS_ADDR` (`:9090`): `impedance_tasks_created_total`, `impedance_tasks_done_total`,
   `impedance_tasks_failed_total`, `impedance_tasks_retried_total`, `impedance_tasks_dead_total`,
-  `impedance_consumer_processing_seconds` (histogram), `impedance_queue_messages{queue}`, `impedance_queue_consumers{queue}`.
+  `impedance_consumer_messages_total` (получено сообщений; `rate(...)` — скорость потребления),
+  `impedance_consumer_processing_seconds` (histogram), `impedance_queue_messages{queue}`, `impedance_queue_consumers{queue}`,
+  `impedance_queue_unacked{queue}` (сообщения, взятые консьюмером и ожидающие ack; обновляется сразу при
+  получении/подтверждении доставки, QueueInspect раз в 15 с обновляет messages/consumers).
 
 ## Конфигурация (env)
 
