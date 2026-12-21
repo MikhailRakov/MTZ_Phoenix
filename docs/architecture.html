@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MTZ_Phoenix — как работает сервис</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg2: #0f1730;
+    --panel: #131c33;
+    --panel2: #18233d;
+    --text: #e6edf7;
+    --muted: #9fb0c9;
+    --border: #2a3856;
+    --accent: #4f9cff;
+    --green: #37c978;
+    --amber: #f0b429;
+    --red: #f05d5e;
+    --purple: #a78bfa;
+    --cyan: #22d3ee;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  html[data-theme="light"] {
+    --bg: #f3f6fc;
+    --bg2: #e9eef8;
+    --panel: #ffffff;
+    --panel2: #eef2fa;
+    --text: #152036;
+    --muted: #55647e;
+    --border: #d3dcea;
+    --accent: #1f6feb;
+    --green: #12805a;
+    --amber: #a16207;
+    --red: #c2333a;
+    --purple: #6d4ed6;
+    --cyan: #0e7490;
+  }
+  * { box-sizing: border-box; }
+  .box, .step, .note, .cols > *, .branch, footer, .dsp > * { min-width: 0; }
+  .box code, .note code, footer code, .d, .lbl, .sub, .t, .step .d { overflow-wrap: anywhere; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 20% -10%, var(--bg2), var(--bg)) fixed;
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 64px; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; justify-content: space-between; margin-bottom: 8px; }
+  h1 { font-size: clamp(22px, 3.4vw, 32px); margin: 0 0 6px; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 0; max-width: 70ch; }
+  h2 {
+    font-size: clamp(17px, 2.2vw, 21px);
+    margin: 40px 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px;
+  }
+  h2 .num {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 28px; height: 28px; border-radius: 8px;
+    background: var(--accent); color: #fff; font-size: 14px; font-weight: 700;
+  }
+  h3 { font-size: 15px; margin: 18px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  code, .mono { font-family: var(--mono); font-size: .92em; }
+  code { background: var(--panel2); border: 1px solid var(--border); padding: 1px 6px; border-radius: 6px; }
+  pre {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; overflow: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55;
+  }
+  a { color: var(--accent); }
+
+  /* ---------- кнопка темы ---------- */
+  .theme-btn {
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+    border-radius: 10px; padding: 8px 12px; cursor: pointer; font-size: 13px; white-space: nowrap;
+  }
+  .theme-btn:hover { border-color: var(--accent); }
+
+  /* ---------- узлы схемы ---------- */
+  .box {
+    background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--muted);
+    border-radius: 12px; padding: 10px 14px; min-width: 0;
+  }
+  .box .t { font-weight: 700; font-size: 14px; }
+  .box .d { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .box.api { border-left-color: var(--accent); }
+  .box.mq { border-left-color: var(--amber); }
+  .box.worker { border-left-color: var(--green); }
+  .box.store { border-left-color: var(--purple); }
+  .box.client { border-left-color: var(--cyan); }
+  .box.fail { border-left-color: var(--red); }
+  .box.gh { border-left-color: #6b7280; }
+  .box.hi { box-shadow: 0 0 0 1px var(--accent), 0 8px 24px -12px rgba(79,156,255,.5); }
+
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+  .row > .box { flex: 1 1 220px; }
+  .row.center { justify-content: center; }
+
+  /* вертикальная связь */
+  .vconn { display: flex; flex-direction: column; align-items: center; margin: 2px 0; }
+  .vconn .seg { width: 2px; height: 18px; background: var(--border); }
+  .vconn .tri { color: var(--muted); font-size: 12px; line-height: 1; margin-top: -3px; }
+  .vconn .lbl { font-size: 12px; color: var(--muted); font-family: var(--mono); text-align: center; max-width: 520px; margin: 2px 0; }
+
+  /* горизонтальная связь */
+  .hflow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .hmsg { display: flex; flex-direction: column; align-items: center; gap: 0; align-self: center; }
+  .hmsg .line { height: 2px; width: 100%; min-width: 34px; background: var(--border); }
+  .hmsg .lbl { font-size: 11px; color: var(--muted); font-family: var(--mono); text-align: center; white-space: nowrap; }
+  .hmsg .arr { color: var(--muted); font-size: 12px; margin-left: -6px; line-height: 1; }
+
+  /* «ветка» вправо со стрелкой */
+  .branch {
+    display: flex; align-items: center; gap: 8px; margin: 6px 0 6px 22px;
+    padding-left: 14px; border-left: 2px dashed var(--border);
+  }
+  .branch .lbl { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  .branch .box { flex: 0 1 320px; }
+  .branch .arrow { color: var(--muted); font-size: 13px; }
+
+  /* две колонки для схемы API/консьюмер */
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+
+  /* ---------- шаги консьюмера ---------- */
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+  .step {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+    position: relative;
+  }
+  .step .n {
+    display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center;
+    border-radius: 50%; background: var(--green); color: #04130c; font-weight: 800; font-size: 12px; margin-bottom: 6px;
+  }
+  .step .t { font-weight: 700; font-size: 14px; }
+  .step .d { color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+  /* ---------- статусы ---------- */
+  .states { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pill {
+    border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 13px; border: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .pill.pending { border-color: var(--amber); color: var(--amber); }
+  .pill.processing { border-color: var(--accent); color: var(--accent); }
+  .pill.done { border-color: var(--green); color: var(--green); }
+  .pill.failed { border-color: var(--red); color: var(--red); }
+  .state-arrow { color: var(--muted); font-size: 13px; display: inline-flex; flex-direction: column; align-items: center; line-height: 1.15; }
+  .state-arrow small { font-size: 10px; color: var(--muted); font-family: var(--mono); }
+
+  /* ---------- таблицы ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--panel2); color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  tr:last-child td { border-bottom: none; }
+  td code { white-space: nowrap; }
+  .methods { display: flex; gap: 12px; flex-wrap: wrap; }
+  .methods td, .methods th { white-space: nowrap; }
+
+  /* ---------- DSP ---------- */
+  .dsp { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+  .dsp .box { flex: 1 1 165px; }
+  .dsp .hmsg { flex: 0 0 auto; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+  .note {
+    background: var(--panel2); border: 1px dashed var(--border); border-radius: 12px;
+    padding: 10px 14px; color: var(--muted); font-size: 13px; margin-top: 12px;
+  }
+  .note b { color: var(--text); }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 18px 12px 48px; }
+    pre { font-size: 12px; }
+    table { display: block; overflow-x: auto; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .theme-btn { display: none; }
+    .box, .step, table, pre { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1>MTZ_Phoenix — как это работает</h1>
+    <p class="sub">Сервис преобразования временных рядов Phoenix MTU-5 в тензор импеданса и <code>Profiles.dat</code> для AP3DMT.
+      Очередь RabbitMQ <code>impedance_queue</code>, отдельный консьюмер, API задач и объектное хранилище.</p>
+  </div>
+  <button class="theme-btn" id="themeBtn" type="button">🌓 Тема</button>
+</header>
+
+<!-- ============================================================ -->
+<h2><span class="num">1</span> Общая схема: путь задачи</h2>
+
+<div class="box client" style="max-width: 640px; margin: 0 auto;">
+  <div class="t">Клиент</div>
+  <div class="d">браузер (MTZ_S / Phoenix-вкладка) или <code>curl</code> · <code>POST /api/impedance/tasks</code> (JSON или multipart с архивом)</div>
+</div>
+<div class="vconn"><span class="seg"></span><span class="lbl">POST · task_id, input_path / файл, params, callback_url</span><span class="tri">▼</span></div>
+
+<div class="box api">
+  <div class="t">API — <code>cmd/api</code>, контейнер <code>mtz-phoenix-api</code> · порт <code>:8082</code> (в деплое; по умолчанию <code>:8081</code>)</div>
+  <div class="d">принимает задачу, проверяет параметры (400), сохраняет задачу <code>pending</code> и загрузку в хранилище,
+    публикует сообщение в <code>impedance_queue</code> (publisher confirms, persistent).
+    Отдаёт статус, результат, SSE-события, healthz, метрики. Тяжёлых вычислений не делает.</div>
+</div>
+
+<div class="branch">
+  <span class="lbl">upload →</span><span class="arrow">→</span>
+  <div class="box store" style="flex:1 1 280px;">
+    <div class="t">S3-хранилище (бакет <code>user-files</code>)</div>
+    <div class="d"><code>&lt;prefix&gt;/uploads/&lt;task_id&gt;/&lt;файл&gt;</code> — сырой архив<br>
+      <code>&lt;prefix&gt;/tasks/&lt;task_id&gt;.json</code> — задача и статус<br>
+      <code>&lt;prefix&gt;/results/&lt;task_id&gt;.json</code> — результат (тензоры + <code>profiles_dat</code>)<br>
+      <code>prefix</code> = <code>S3_PREFIX</code>, в деплое <code>impedance</code>; <code>STORAGE_BACKEND=file</code> → те же пути в <code>STORAGE_DIR</code></div>
+  </div>
+</div>
+<div class="vconn"><span class="seg"></span><span class="lbl">publish: Message{task_id, input_path, params, callback_url} · DeliveryMode=persistent</span><span class="tri">▼</span></div>
+
+<div class="cols">
+  <div>
+    <div class="box mq">
+      <div class="t">RabbitMQ · <code>impedance_queue</code></div>
+      <div class="d">durable · <code>x-dead-letter-exchange=impedance_dlx</code> · <code>x-dead-letter-routing-key=impedance_failed</code></div>
+    </div>
+    <div class="branch" style="margin-left:6px;">
+      <span class="lbl">DLX →</span><span class="arrow">→</span>
+      <div class="box fail"><div class="t"><code>impedance_dead</code></div><div class="d">задачи, исчерпавшие <code>MAX_RETRIES</code> попыток (или после ошибки сохранения результата)</div></div>
+    </div>
+    <div class="branch" style="margin-left:6px;">
+      <span class="lbl">retry →</span><span class="arrow">→</span>
+      <div class="box mq"><div class="t"><code>impedance_retry</code></div><div class="d">per-message TTL 5s → 15s → 45s → 2m → 5m; DLX возвращает в <code>impedance_queue</code></div></div>
+    </div>
+    <div class="branch" style="margin-left:6px;">
+      <span class="lbl">events →</span><span class="arrow">→</span>
+      <div class="box mq"><div class="t">exchange <code>impedance_events</code> (topic)</div><div class="d">ключ <code>task.&lt;status&gt;</code>: <code>pending|processing|retry|done|failed</code></div></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="vconn"><span class="seg"></span><span class="lbl">prefetch=1 · manual ack · CONSUMER_NAME=impedance-consumer</span><span class="tri">▼</span></div>
+    <div class="box worker">
+      <div class="t">Консьюмер — <code>cmd/consumer</code>, контейнер <code>mtz-phoenix-consumer</code> · порт <code>:9091</code> (метрики)</div>
+      <div class="d">supervisor с реконнектом 5→60 с · <code>Qos(prefetch)</code> · читает <code>impedance_queue</code> · идемпотентность по <code>task_id</code>.
+        Внутри: загрузка входа → распаковка → парсинг Phoenix → DSP → <code>Profiles.dat</code> → сохранение результата → callback.</div>
+    </div>
+    <div class="vconn"><span class="seg"></span><span class="lbl">результат: <code>tasks/&lt;id&gt;.json</code> → <code>status=done</code> · <code>results/&lt;id&gt;.json</code></span><span class="tri">▼</span></div>
+    <div class="box store">
+      <div class="t">Клиент получает результат</div>
+      <div class="d"><code>GET /api/impedance/tasks/{id}</code> — статус<br>
+        <code>GET /api/impedance/tasks/{id}/result</code> — JSON (тензоры станций, <code>profiles_dat</code>, диагностика)<br>
+        <code>?format=profiles</code> — текст <code>Profiles.dat</code> как файл<br>
+        <code>GET .../events</code> — SSE: <code>event: status</code> + JSON задачи при старте и сменах статуса</div>
+    </div>
+    <div class="branch" style="margin-left:6px;">
+      <span class="lbl">callback →</span><span class="arrow">→</span>
+      <div class="box api"><div class="t"><code>POST /api/impedance/tasks/{id}/complete</code></div><div class="d"><code>{task_id, status: done|failed}</code> · таймаут 10 с · <code>X-Callback-Secret</code> при <code>CALLBACK_SECRET</code></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="legend">
+  <span><i class="dot" style="background:var(--cyan)"></i> клиент</span>
+  <span><i class="dot" style="background:var(--accent)"></i> API</span>
+  <span><i class="dot" style="background:var(--amber)"></i> RabbitMQ</span>
+  <span><i class="dot" style="background:var(--green)"></i> консьюмер (DSP)</span>
+  <span><i class="dot" style="background:var(--purple)"></i> хранилище</span>
+  <span><i class="dot" style="background:var(--red)"></i> ошибки / DLQ</span>
+</div>
+
+<!-- ============================================================ -->
+<h2><span class="num">2</span> Жизненный цикл задачи</h2>
+
+<div class="states">
+  <span class="pill pending">pending</span>
+  <span class="state-arrow"><span>──▶</span><small>claim (атомарно)</small></span>
+  <span class="pill processing">processing</span>
+  <span class="state-arrow"><span>──▶</span><small>успех</small></span>
+  <span class="pill done">done</span>
+  <span class="state-arrow"><span>──▶</span><small>постоянная ошибка / исчерпаны попытки</small></span>
+  <span class="pill failed">failed</span>
+</div>
+<div class="states" style="margin-top:10px;">
+  <span class="pill processing">processing</span>
+  <span class="state-arrow"><span>──▶</span><small>временная ошибка (retry + attempt)</small></span>
+  <span class="pill pending">pending</span>
+  <span class="state-arrow"><span>◀──</span><small>TTL-очередь → снова в очередь</small></span>
+  <span class="pill pending">pending</span>
+</div>
+<div class="note"><b>Гарантии:</b> <code>done</code> → консьюмер подтверждает сообщение (ack) без пересчёта;
+  свежий <code>processing</code> (updated не старше <code>PROCESSING_TTL</code>, по умолчанию 5 мин) → ack, задачу обрабатывает другой воркер;
+  повторный <code>POST</code> с тем же <code>task_id</code> для <code>done</code>/<code>failed</code> возвращает задачу как есть (200).
+  <code>impedance_retry</code> идёт в DLX <code>impedance_queue</code>, поэтому порядок попыток не зависит от числа реплик консьюмера.</div>
+
+<!-- ============================================================ -->
+<h2><span class="num">3</span> Что делает консьюмер (шаги обработки)</h2>
+
+<div class="steps">
+  <div class="step"><span class="n">1</span><div class="t">Получение сообщения</div>
+    <div class="d">канал <code>impedance_queue</code>, <code>prefetch_count=1</code>, ручной ack. Некорректный JSON → ack + лог, статус failed.</div></div>
+  <div class="step"><span class="n">2</span><div class="t">Идемпотентность и claim</div>
+    <div class="d"><code>Store.Get(task_id)</code>: <code>done</code> → ack; свежий <code>processing</code> → ack; иначе атомарно <code>processing</code>, <code>attempts++</code>.</div></div>
+  <div class="step"><span class="n">3</span><div class="t">Загрузка входа</div>
+    <div class="d"><code>input_path</code>: <code>s3://bucket/key</code> → S3 (те же <code>AWS_*</code>, что в MTZ_S), иначе локальный путь/<code>file://</code>; каталог упаковывается в zip.</div></div>
+  <div class="step"><span class="n">4</span><div class="t">Распаковка архива</div>
+    <div class="d"><code>phoenix.ExpandArchive</code>: zip / tar / отдельный файл / каталог → <code>[]ArchiveEntry</code>; непонятные файлы → <code>unrecognized</code>.</div></div>
+  <div class="step"><span class="n">5</span><div class="t">Разбор Phoenix</div>
+    <div class="d"><code>ParsePhoenixArchive</code>: <code>.TBL</code> (координаты, имена файлов), <code>.CLB/.CLC</code> (калибровки), <code>.TS2..TS5/.TSH/.TSL</code>; станция определяется по префиксу имени файла.</div></div>
+  <div class="step"><span class="n">6</span><div class="t">DSP: спектры → импеданс</div>
+    <div class="d"><code>BuildStationSpectra</code>: масштаб каналов → поворот → окно Ханна → FFT → накопление кросс-спектров (Welch) → <code>Z = S_EH · S_HH⁻¹</code> → ошибка, когерентность → конвенция AP3DMT.</div></div>
+  <div class="step"><span class="n">7</span><div class="t">Profiles.dat</div>
+    <div class="d"><code>GeneratePhoenixProfilesDat</code>: общий список периодов, интерполяция, строки станций/компонент <code>ZXX|ZXY|ZYX|ZYY</code> в формате AP3DMT.</div></div>
+  <div class="step"><span class="n">8</span><div class="t">Сохранение и уведомление</div>
+    <div class="d"><code>SaveResult</code> → <code>results/&lt;id&gt;.json</code>; статус <code>done</code>, <code>result_summary</code>; <code>callback_url</code> → POST <code>{task_id,status}</code>; публикация <code>task.done</code>.</div></div>
+</div>
+
+<h3>Судьба сообщения после Handle (ack / retry / dead)</h3>
+<div class="row">
+  <div class="box worker"><div class="t">Ack, статус done</div><div class="d">успех или уже <code>done</code>/свежий <code>processing</code></div></div>
+  <div class="box mq"><div class="t">Ack + retry</div><div class="d"><code>msg.Attempt++</code>, <code>impedance_retry</code> с TTL <code>RETRY_DELAYS[attempt-1]</code>, статус <code>pending</code></div></div>
+  <div class="box fail"><div class="t">Ack + dead</div><div class="d">исчерпаны <code>MAX_RETRIES</code> → <code>impedance_dead</code>, статус <code>failed</code>; постоянная ошибка → просто ack, <code>permanent_error=true</code></div></div>
+</div>
+
+<!-- ============================================================ -->
+<h2><span class="num">4</span> DSP-конвейер подробнее</h2>
+
+<div class="dsp">
+  <div class="box"><div class="t">Вход</div><div class="d"><code>.TS2..TS5</code>, <code>.TSH/.TSL</code>, <code>.TBL</code>, <code>.CLB/.CLC</code> в zip/tar</div></div>
+  <div class="hmsg"><span class="lbl">масштаб</span><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box"><div class="t">Каналы</div><div class="d">ex, ey, hx, hy в физических единицах (mV/km, nT) или по nativeGains</div></div>
+  <div class="hmsg"><span class="lbl">окна</span><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box"><div class="t">Окно Ханна + FFT</div><div class="d">периодическое окно <code>0.5(1−cos 2πk/n)</code>, radix-2 FFT, шаг по overlap</div></div>
+  <div class="hmsg"><span class="lbl">накопление</span><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box"><div class="t">Кросс-спектры</div><div class="d">эрмитовы 2×2 <code>S_EE</code>, <code>S_HH</code> и <code>S_EH</code>, нормировка на число окон</div></div>
+  <div class="hmsg"><span class="lbl">решение</span><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box"><div class="t">Тензор Z</div><div class="d"><code>Z = S_EH · S_HH⁻¹</code>; ошибка по RSS/dof, частичная когерентность, защита вырожденности</div></div>
+  <div class="hmsg"><span class="lbl">конвенция</span><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box"><div class="t">AP3DMT</div><div class="d"><code>−conj(Z)</code> (exp(−iωt), фаза −45°), ×1e3 → [V/m]/[T]; интерполяция на общий список периодов</div></div>
+  <div class="hmsg"><span class="lbl">формат</span><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box"><div class="t"><code>Profiles.dat</code></div><div class="d">заголовки <code>#</code>, строки <code>&gt;site</code>, компоненты ZXX/ZXY/ZYX/ZYY с ошибками</div></div>
+</div>
+<div class="note">Порт эталонного <code>MTZ_S/front/js/import/phoenix/phoenixImpedance.js</code> 1:1 — источник истины для бэкенда;
+  детали формул и конвенций: <code>docs/02-impedance-dsp.md</code>. Параметры сообщения: <code>sampling_rate</code> (0 → 150 Гц), <code>notch_freq</code>,
+  <code>segment_length</code> (степень двойки ≥ 16 или 0 — авто), <code>overlap</code> ∈ [0, 0.95], <code>rotation</code> ∈ [−360, 360],
+  <code>robust_method</code> ∈ none|ols|mahalanobis, <code>stations</code> — фильтр, <code>header</code> — строка заголовка Profiles.dat.</div>
+
+<!-- ============================================================ -->
+<h2><span class="num">5</span> Хранилище (S3 / локальный диск)</h2>
+
+<table>
+  <thead><tr><th>Ключ</th><th>Кто пишет</th><th>Что лежит</th></tr></thead>
+  <tbody>
+    <tr><td><code>&lt;prefix&gt;/uploads/&lt;task_id&gt;/&lt;файл&gt;</code></td><td>API (SaveUpload)</td><td>сырой архив/файл, загруженный через multipart; имя санитизируется</td></tr>
+    <tr><td><code>&lt;prefix&gt;/tasks/&lt;task_id&gt;.json</code></td><td>API, консьюмер</td><td>задача: <code>status</code>, <code>input_path</code>, <code>params</code>, <code>attempts</code>, <code>error</code>, <code>result_key</code>, <code>result_summary</code>, таймстемпы</td></tr>
+    <tr><td><code>&lt;prefix&gt;/results/&lt;task_id&gt;.json</code></td><td>консьюмер (SaveResult)</td><td>результат: <code>stations[]</code> (Z-компоненты, ошибки, когерентность, периоды), <code>profiles_dat</code>, <code>header</code>, <code>warnings</code>, <code>notes</code>, <code>used/skipped/unrecognized</code></td></tr>
+  </tbody>
+</table>
+<div class="note">S3-режим: <code>Create</code> — условная запись <code>If-None-Match</code>, <code>Update</code> — CAS <code>If-Match</code> по ETag,
+  поэтому несколько реплик API/консьюмера безопасны. <code>input_path</code> может быть <code>s3://bucket/key</code> или <code>s3:///key</code>
+  (бакет по умолчанию <code>AWS_S3_BUCKET_NAME</code>). <code>STORAGE_BACKEND=file</code> (по умолчанию) — те же пути в <code>STORAGE_DIR</code>.</div>
+
+<!-- ============================================================ -->
+<h2><span class="num">6</span> API-эндпоинты</h2>
+
+<table>
+  <thead><tr><th>Метод</th><th>Путь</th><th>Описание</th></tr></thead>
+  <tbody>
+    <tr><td>POST</td><td><code>/api/impedance/tasks</code></td><td>создать задачу (JSON <code>{task_id?, input_path, params, callback_url}</code> или multipart: <code>file</code>/<code>archive</code> + поля params) → <b>201</b>; повтор с тем же task_id для done/failed → <b>200</b>; брокер недоступен → <b>503</b>, задача остаётся pending</td></tr>
+    <tr><td>GET</td><td><code>/api/impedance/tasks/{task_id}</code></td><td>статус задачи (404 «задача не найдена»)</td></tr>
+    <tr><td>GET</td><td><code>/api/impedance/tasks/{task_id}/result</code></td><td>результат JSON; <code>?format=profiles</code> → <code>text/plain</code> attachment <code>Profiles.dat</code>; не готово/failed → <b>409</b></td></tr>
+    <tr><td>POST</td><td><code>/api/impedance/tasks/{task_id}/complete</code></td><td>callback <code>{status, error?, summary?, result_key?}</code>; при <code>CALLBACK_SECRET</code> — заголовок <code>X-Callback-Secret</code></td></tr>
+    <tr><td>GET</td><td><code>/api/impedance/tasks/{task_id}/events</code></td><td>SSE: <code>event: status</code> + JSON задачи; закрывается на done/failed; перечитывает статус раз в 15 с</td></tr>
+    <tr><td>GET</td><td><code>/healthz</code></td><td><code>{"status":"ok","service":"mtz-impedance-api"}</code></td></tr>
+    <tr><td>GET</td><td><code>/api/impedance/metrics</code></td><td>метрики Prometheus (текст)</td></tr>
+  </tbody>
+</table>
+<div class="note">CORS: <code>Access-Control-Allow-Origin: *</code>, методы <code>GET, POST, OPTIONS</code>, заголовки <code>Content-Type, X-Callback-Secret</code>;
+  <b>Authorization</b> в allow-headers не входит — API не проверяет Firebase-токен, пользовательская аутентификация живёт на стороне MTZ_S. Лимит загрузки <code>MAX_UPLOAD_MB</code> (512 МБ по умолчанию).</div>
+
+<!-- ============================================================ -->
+<h2><span class="num">7</span> RabbitMQ: очереди и сообщение</h2>
+
+<table>
+  <thead><tr><th>Очередь</th><th>Назначение</th><th>Аргументы / DLX</th></tr></thead>
+  <tbody>
+    <tr><td><code>impedance_queue</code></td><td>основная очередь задач; читает консьюмер</td><td><code>x-dead-letter-exchange=impedance_dlx</code>, <code>x-dead-letter-routing-key=impedance_failed</code></td></tr>
+    <tr><td><code>impedance_retry</code></td><td>отложенный повтор: сообщение лежит TTL и возвращается</td><td><code>x-dead-letter-exchange=""</code>, <code>x-dead-letter-routing-key=impedance_queue</code>; TTL 5s, 15s, 45s, 2m, 5m</td></tr>
+    <tr><td><code>impedance_dead</code></td><td>исчерпаны попытки</td><td>привязана к <code>impedance_dlx</code> по ключу <code>impedance_failed</code></td></tr>
+    <tr><td>exchange <code>impedance_events</code> (topic)</td><td>события смены статуса</td><td>ключ <code>task.&lt;status&gt;</code></td></tr>
+  </tbody>
+</table>
+
+<pre>{
+  "task_id": "6f1c9a...",
+  "input_path": "s3://user-files/impedance/uploads/6f1c9a.../archive.zip",
+  "params": { "sampling_rate": 150, "notch_freq": 50, "segment_length": 4096,
+              "robust_method": "mahalanobis", "overlap": 0.5, "rotation": 0,
+              "stations": ["1332813B"] },
+  "callback_url": "https://example/api/impedance/tasks/6f1c9a.../complete"
+}</pre>
+
+<!-- ============================================================ -->
+<h2><span class="num">8</span> Деплой: GitHub Actions → self-hosted раннер</h2>
+
+<div class="dsp">
+  <div class="box gh"><div class="t">push в <code>main</code> / ручной запуск</div><div class="d">.github/workflows/deploy.yml</div></div>
+  <div class="hmsg"><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box gh"><div class="t">job <code>build-and-push</code></div><div class="d"><code>ubuntu-latest</code> · buildx · образ <code>ghcr.io/mikhailrakov/mtz_phoenix/mtz-phoenix</code> (теги <code>latest</code> + <code>&lt;sha&gt;</code>)</div></div>
+  <div class="hmsg"><span class="line"></span><span class="arr">▶</span></div>
+  <div class="box worker"><div class="t">job <code>deploy</code></div><div class="d"><code>runs-on: self-hosted</code> — раннер <code>mtz_phoenix_runner</code> на хосте с RabbitMQ и S3-доступом</div></div>
+</div>
+
+<div class="vconn"><span class="seg"></span><span class="lbl">шаги деплоя на раннере</span><span class="tri">▼</span></div>
+<div class="row">
+  <div class="box"><div class="t">1. <code>~/mtz-phoenix/.env</code></div><div class="d">из GitHub Secrets: <code>RABBITMQ_URL</code>, <code>AWS_S3_ENDPOINT</code>, <code>AWS_S3_REGION</code>, <code>AWS_S3_BUCKET_NAME</code>, <code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code> (+ <code>STORAGE_BACKEND=s3</code>, <code>S3_PREFIX=impedance</code>); <code>chmod 600</code></div></div>
+  <div class="box"><div class="t">2. docker pull / rm old</div><div class="d"><code>docker login ghcr.io</code> по <code>GITHUB_TOKEN</code>, pull <code>:latest</code>, удалить старые контейнеры</div></div>
+  <div class="box"><div class="t">3. два контейнера</div><div class="d"><code>mtz-phoenix-consumer</code> (<code>/app/consumer</code>, <code>METRICS_ADDR</code>), <code>mtz-phoenix-api</code> (<code>/app/api</code>, <code>API_ADDR</code>); <code>--network host</code>, <code>--restart unless-stopped</code></div></div>
+  <div class="box"><div class="t">4. проверка</div><div class="d">ждать <code>http://127.0.0.1:&lt;API_PORT&gt;/healthz</code> до 30 с, иначе логи + fail</div></div>
+</div>
+<div class="note">Порты деплоя: API <code>:8082</code>, метрики <code>:9091</code> (на хосте <code>:8081</code> занят <code>mtz-server-dev</code> из MTZ_S).
+  Переопределяются переменными репозитория <code>PHOENIX_API_ADDR</code>, <code>PHOENIX_METRICS_ADDR</code> (Settings → Variables).
+  <b>Важно:</b> <code>docker run --env-file</code> не снимает кавычки со значений, поэтому workflow и <code>unquoteEnv</code> в Go
+  снимают окружающие <code>"</code>/<code>'</code> (секрет, сохранённый как <code>"amqp://..."</code>, больше не ломает <code>dial</code>).</div>
+
+<!-- ============================================================ -->
+<h2><span class="num">9</span> Метрики и алерты</h2>
+<div class="row">
+  <div class="box worker"><div class="t">Счётчики</div><div class="d"><code>impedance_tasks_created_total</code>, <code>..._done_total</code>, <code>..._failed_total</code>, <code>..._retried_total</code>, <code>..._dead_total</code>, <code>impedance_consumer_messages_total</code></div></div>
+  <div class="box worker"><div class="t">Гистограмма</div><div class="d"><code>impedance_consumer_processing_seconds</code> (buckets 0.1…900) — p95 времени обработки</div></div>
+  <div class="box mq"><div class="t">Gauge-метрики очередей (раз в 15 с + сразу ack)</div><div class="d"><code>impedance_queue_messages{queue}</code>, <code>impedance_queue_consumers{queue}</code>, <code>impedance_queue_unacked{queue}</code></div></div>
+</div>
+<div class="note">Опорные пороги алертов (README): длина очереди &gt; 100, рост <code>dead_total</code>, всплеск <code>failed_total</code>, p95 &gt; 60 с,
+  отсутствие консьюмеров (<code>consumers=0</code>). <code>/metrics</code> консьюмера — на <code>METRICS_ADDR</code> (в деплое <code>:9091</code>),
+  API — <code>/api/impedance/metrics</code>.</div>
+
+<footer style="margin-top:44px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--border);padding-top:14px;">
+  Документ — сводка по коду <code>MTZ_Phoenix</code> (ветка <code>main</code>): <code>cmd/api</code>, <code>cmd/consumer</code>,
+  <code>internal/{api,config,impedance,impjob,impstore,phoenix,rabbitmq,s3client}</code>, <code>docs/01..03</code>, <code>.github/workflows/deploy.yml</code>.
+</footer>
+
+</div>
+<script>
+  (function () {
+    var html = document.documentElement;
+    var btn = document.getElementById('themeBtn');
+    try {
+      var saved = localStorage.getItem('mtz_phoenix_scheme_theme');
+      if (saved === 'light' || saved === 'dark') html.dataset.theme = saved;
+    } catch (e) {}
+    btn.addEventListener('click', function () {
+      html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('mtz_phoenix_scheme_theme', html.dataset.theme); } catch (e) {}
+    });
+  })();
+</script>
+</body>
+</html>

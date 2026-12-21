@@ -6,7 +6,8 @@
 Указания по реализации и форматам — в `docs/`:
 - `docs/01-phoenix-formats.md` — форматы файлов Phoenix (.TSn/.TBL/.CLB/.CLC/.FCn/EDI) и параметры обработки;
 - `docs/02-impedance-dsp.md` — DSP-конвейер «временные ряды → тензор импеданса → Profiles.dat»;
-- `docs/03-impedance-queue-plan.md` — архитектура очереди `impedance_queue`, API, хранилище, тесты, деплой.
+- `docs/03-impedance-queue-plan.md` — архитектура очереди `impedance_queue`, API, хранилище, тесты, деплой;
+- `docs/architecture.html` — наглядная HTML-схема работы сервиса (открывается в браузере без сервера: путь задачи, очереди, шаги консьюмера, DSP, хранилище, API, деплой, метрики).
 
 ## Состав
 
