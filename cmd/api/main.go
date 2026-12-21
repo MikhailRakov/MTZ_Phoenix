@@ -25,9 +25,9 @@ func main() {
 	logger := logging.Setup()
 	cfg := config.Load()
 
-	store, err := impstore.NewFileStore(cfg.StorageDir)
+	store, err := impstore.NewStore(context.Background(), cfg.StorageBackend, cfg.StorageDir, cfg.S3Prefix, cfg.S3Config())
 	if err != nil {
-		logger.Fatalf("хранилище %s: %v", cfg.StorageDir, err)
+		logger.Fatalf("хранилище (%s): %v", cfg.StorageBackend, err)
 	}
 	pub := rabbitmq.NewPublisher(cfg.RabbitMQURL)
 
@@ -40,7 +40,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Infof("API: слушаю %s (очередь %s, хранилище %s)", cfg.APIAddr, cfg.RabbitMQQueue, cfg.StorageDir)
+		logger.Infof("API: слушаю %s (очередь %s, хранилище %s)", cfg.APIAddr, cfg.RabbitMQQueue, cfg.StorageBackend)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Fatalf("HTTP-сервер: %v", err)
 		}

@@ -189,7 +189,10 @@ MTZ_Phoenix/
 1. [x] Убрать конфликтные маркеры README, `go mod init mtz_phoenix`, `pkg/logging`.
 2. [x] `internal/impedance`: порт DSP + тесты (сверено с JS-эталоном на d7: 396 строк, отличия — последний знак).
 3. [x] `internal/phoenix` (TBL/CLB/CLC парсеры, нужные для legacy-масштабирования).
-4. [x] `internal/impstore` (интерфейс + FileStore/S3), `internal/impjob` (обработка, идемпотентность).
+4. [x] `internal/impstore` (интерфейс + FileStore/S3Store), `internal/impjob` (обработка, идемпотентность).
+   S3Store: `STORAGE_BACKEND=s3`, `S3_PREFIX` (по умолчанию `impedance`), ключи `<prefix>/tasks|results|uploads`,
+   Create — `If-None-Match: *` (412 → ErrConflict), Update — `If-Match: <ETag>` с повтором до 5 раз,
+   SaveUpload → `s3://bucket/<prefix>/uploads/<task_id>/<name>`; тесты на fake-S3 (httptest) в `internal/impstore/s3store_test.go`.
 5. [x] `internal/rabbitmq` (очереди durable+DLX+retry, publish, consume с manual ack).
 6. [x] `internal/api` + `cmd/api` (POST/GET/result/metrics/events).
 7. [x] `cmd/consumer` (supervisor, reconnect, prefetch=1, метрики).

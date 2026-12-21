@@ -156,3 +156,19 @@ func TestParseS3Env(t *testing.T) {
 		t.Error("без endpoint S3 должен быть выключен")
 	}
 }
+
+func TestParseStorageBackend(t *testing.T) {
+	c := Parse(func(string) string { return "" })
+	if c.StorageBackend != "file" || c.S3Prefix != "" {
+		t.Errorf("по умолчанию backend=%q prefix=%q", c.StorageBackend, c.S3Prefix)
+	}
+	env := map[string]string{"STORAGE_BACKEND": "s3", "S3_PREFIX": "imp", "STORAGE_DIR": "/data"}
+	c = Parse(func(k string) string { return env[k] })
+	if c.StorageBackend != "s3" || c.S3Prefix != "imp" || c.StorageDir != "/data" {
+		t.Errorf("storage-конфигурация: %+v", c)
+	}
+	sc := c.S3Config()
+	if sc.Endpoint != c.S3Endpoint || sc.Bucket != c.S3Bucket || sc.UsePathStyle != c.S3PathStyle {
+		t.Errorf("S3Config: %+v", sc)
+	}
+}

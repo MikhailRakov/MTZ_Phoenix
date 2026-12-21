@@ -37,9 +37,9 @@ func main() {
 	logger := logging.Setup()
 	cfg := config.Load()
 
-	store, err := impstore.NewFileStore(cfg.StorageDir)
+	store, err := impstore.NewStore(context.Background(), cfg.StorageBackend, cfg.StorageDir, cfg.S3Prefix, cfg.S3Config())
 	if err != nil {
-		logger.Fatalf("хранилище %s: %v", cfg.StorageDir, err)
+		logger.Fatalf("хранилище (%s): %v", cfg.StorageBackend, err)
 	}
 
 	proc := impjob.NewProcessor(store, logger)

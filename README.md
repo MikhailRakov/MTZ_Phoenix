@@ -19,7 +19,8 @@ internal/
   impedance/         порт DSP phoenixImpedance.js: FFT, FIR, оценка тензора, Profiles.dat, архив
   phoenix/           парсеры .TBL / .CLB / .CLC, контейнеры zip/tar
   impjob/            модель сообщения/результата, обработка задачи, идемпотентность, retry/dead
-  impstore/          хранилище задач/результатов (FileStore; интерфейс Store — для S3/Postgres)
+  impstore/          хранилище задач/результатов: FileStore (по умолчанию) и S3Store (S3/MinIO), интерфейс Store
+  s3client/          клиент S3 из AWS_* переменных (общий для входа s3:// и S3Store)
   rabbitmq/          объявление очередей (durable + DLX + TTL-retry), публикатор с confirms
   api/               HTTP-хендлеры и метрики Prometheus
 pkg/logging/         logrus (как в MTZ_S)
@@ -116,8 +117,10 @@ curl -N localhost:8081/api/impedance/tasks/demo-1/events
 | `RABBITMQ_QUEUE` | `impedance_queue` | имя основной очереди (должно совпадать с объявленной) |
 | `API_ADDR` | `:8081` | адрес API-сервиса |
 | `METRICS_ADDR` | `:9090` | адрес метрик консьюмера |
-| `STORAGE_DIR` | `./data` | корень хранилища (`tasks/`, `results/`, `uploads/`) |
-| `UPLOAD_DIR` | `<STORAGE_DIR>/uploads` | куда API сохраняет загруженные файлы |
+| `STORAGE_BACKEND` | `file` | `file` (локальное хранилище `STORAGE_DIR`) или `s3` (объектное хранилище: общий бакет для API/консьюмера, `Create`/`Update` — условные запросы `If-None-Match`/`If-Match`) |
+| `STORAGE_DIR` | `./data` | корень файлового хранилища (`tasks/`, `results/`, `uploads/`) |
+| `S3_PREFIX` | `impedance` | корневой префикс ключей в бакете при `STORAGE_BACKEND=s3` (`<prefix>/tasks/<id>.json`, `<prefix>/results/<id>.json`, `<prefix>/uploads/<id>/<file>`) |
+| `UPLOAD_DIR` | `<STORAGE_DIR>/uploads` | куда API сохраняет загруженные файлы (файловый backend) |
 | `MAX_UPLOAD_MB` | `512` | лимит загрузки (multipart) |
 | `MAX_RETRIES` | `5` | число попыток до DLQ |
 | `RETRY_DELAYS` | `5s,15s,45s,2m,5m` | TTL-задержки retry |
@@ -133,10 +136,13 @@ curl -N localhost:8081/api/impedance/tasks/demo-1/events
 | `AWS_SECRET_ACCESS_KEY` | — | секретный ключ S3 |
 | `AWS_S3_PATH_STYLE` | — | `1`/`true` — path-style адресация (MinIO, некоторые S3-совместимые хранилища) |
 
-В хранилище используется **общее** `STORAGE_DIR` для API и консьюмера (файловое хранилище; в docker-compose — том
-`phoenix_data`). Для замены на S3/PostgreSQL достаточно реализовать интерфейс `impstore.Store` и подменить
-`impstore.NewFileStore` в `cmd/api/main.go` и `cmd/consumer/main.go` (API также использует `UploadsDir()`
-для сохранения multipart-загрузок).
+Хранилище выбирается `STORAGE_BACKEND`: по умолчанию **общий** `STORAGE_DIR` для API и консьюмера
+(файловое хранилище; в docker-compose — том `phoenix_data`), либо **S3** (`STORAGE_BACKEND=s3`) — тогда задачи,
+результаты и multipart-загрузки лежат в бакете `AWS_S3_BUCKET_NAME` под префиксом `S3_PREFIX`, что позволяет
+запускать несколько экземпляров API/консьюмера без общего диска. В S3-режиме загрузка через API сохраняется как
+`<prefix>/uploads/<task_id>/<file>` и консьюмер читает её по `input_path` вида `s3://bucket/<prefix>/uploads/...`;
+результат получает ключ `s3://bucket/<prefix>/results/<task_id>.json`. Замена на PostgreSQL — реализация
+интерфейса `impstore.Store` и ветка в `impstore.NewStore`.
 
 ## Тесты и бенчмарки
 

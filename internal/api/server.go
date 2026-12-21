@@ -20,8 +20,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +41,7 @@ type Publisher interface {
 // Server — HTTP-сервер API.
 type Server struct {
 	Cfg     config.Config
-	Store   *impstore.FileStore
+	Store   impstore.Store
 	Pub     Publisher
 	Logger  *logrus.Logger
 	Metrics *Metrics
@@ -55,7 +53,7 @@ type Server struct {
 }
 
 // NewServer — конструктор.
-func NewServer(cfg config.Config, store *impstore.FileStore, pub Publisher, logger *logrus.Logger) *Server {
+func NewServer(cfg config.Config, store impstore.Store, pub Publisher, logger *logrus.Logger) *Server {
 	return &Server{
 		Cfg: cfg, Store: store, Pub: pub, Logger: logger,
 		Metrics: NewMetrics(), Queue: NewQueueSnapshot(), Now: time.Now,
@@ -139,7 +137,8 @@ type createRequest struct {
 //   - application/json: {task_id?, input_path, params, callback_url};
 //   - multipart/form-data: файл archive (или любое поле file) + поля params/input_path/callback_url.
 //
-// Сырые данные, загруженные multipart, сохраняются в STORAGE_DIR/uploads/<task_id>/...
+// Сырые данные, загруженные multipart, сохраняются через Store.SaveUpload:
+// файловый backend — STORAGE_DIR/uploads/<task_id>/..., S3 — s3://bucket/<prefix>/uploads/<task_id>/... .
 func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
 	var req createRequest
@@ -176,31 +175,10 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "некорректный task_id")
 			return
 		}
-		dir := filepath.Join(s.Store.UploadsDir(), req.TaskID)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			writeErr(w, http.StatusInternalServerError, "не удалось создать каталог загрузки: "+err.Error())
-			return
-		}
-		safeName := filepath.Base(fh.Filename)
-		if safeName == "" || safeName == "." || safeName == "/" {
-			safeName = "archive.bin"
-		}
-		savedPath = filepath.Join(dir, safeName)
-		dst, err := os.Create(savedPath)
+		safeName := impstore.SanitizeUploadName(fh.Filename)
+		savedPath, err = s.Store.SaveUpload(r.Context(), req.TaskID, safeName, file)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "не удалось сохранить файл: "+err.Error())
-			return
-		}
-		n, err := io.Copy(dst, file)
-		closeErr := dst.Close()
-		if err != nil || closeErr != nil {
-			_ = os.Remove(savedPath)
-			writeErr(w, http.StatusInternalServerError, "ошибка записи файла")
-			return
-		}
-		if n == 0 {
-			_ = os.Remove(savedPath)
-			writeErr(w, http.StatusBadRequest, "пустой файл")
 			return
 		}
 		savedName = safeName

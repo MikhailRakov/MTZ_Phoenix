@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -101,6 +103,27 @@ type Store interface {
 	Update(ctx context.Context, taskID string, mutate func(t *Task) error) (*Task, error)
 	SaveResult(ctx context.Context, taskID string, data []byte) (string, error)
 	LoadResult(ctx context.Context, taskID string) ([]byte, error)
+	// SaveUpload сохраняет сырые входные данные (загрузка через API) и
+	// возвращает input_path для сообщения очереди (локальный путь или s3://).
+	SaveUpload(ctx context.Context, taskID, name string, r io.Reader) (string, error)
+}
+
+// SanitizeUploadName приводит имя загруженного файла к безопасному имени
+// (без каталогов, путей и управляющих символов).
+func SanitizeUploadName(name string) string {
+	name = strings.ReplaceAll(name, "\\", "/")
+	name = filepath.Base(name)
+	name = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == "/" || name == ".." {
+		return "archive.bin"
+	}
+	return name
 }
 
 var idRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -279,6 +302,42 @@ func (s *FileStore) SaveResult(ctx context.Context, taskID string, data []byte) 
 		return "", err
 	}
 	return "results/" + taskID + ".json", nil
+}
+
+// SaveUpload сохраняет загруженный файл в uploads/<task_id>/<name> и
+// возвращает абсолютный путь к нему (input_path для консьюмера).
+func (s *FileStore) SaveUpload(ctx context.Context, taskID, name string, r io.Reader) (string, error) {
+	if !ValidID(taskID) {
+		return "", fmt.Errorf("impstore: некорректный task_id %q", taskID)
+	}
+	dir := filepath.Join(s.UploadsDir(), taskID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	safeName := SanitizeUploadName(name)
+	path := filepath.Join(dir, safeName)
+	tmp, err := os.CreateTemp(dir, ".upload-*")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	if _, err := io.Copy(tmp, r); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return path, nil
 }
 
 // LoadResult читает результат задачи.

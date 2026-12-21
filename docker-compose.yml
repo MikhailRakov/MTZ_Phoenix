@@ -28,6 +28,8 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672/
       API_ADDR: ":8081"
       STORAGE_DIR: /app/data
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-file}
+      S3_PREFIX: ${S3_PREFIX:-impedance}
       MAX_UPLOAD_MB: "512"
       LOG_LEVEL: info
       # S3 (input_path s3://bucket/key) — те же имена, что в MTZ_S:
@@ -53,6 +55,8 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672/
       METRICS_ADDR: ":9090"
       STORAGE_DIR: /app/data
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-file}
+      S3_PREFIX: ${S3_PREFIX:-impedance}
       MAX_RETRIES: "5"
       CONSUMER_PREFETCH: "1"
       LOG_LEVEL: info

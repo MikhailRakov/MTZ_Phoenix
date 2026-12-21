@@ -9,10 +9,9 @@ import (
 	"sync"
 
 	"mtz_phoenix/internal/phoenix"
+	"mtz_phoenix/internal/s3client"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 )
@@ -24,14 +23,7 @@ const maxInputSize = 4 << 30 // 4 GiB
 // вида s3://bucket/key. Имена переменных окружения такие же, как в MTZ_S
 // (AWS_S3_ENDPOINT, AWS_S3_REGION, AWS_S3_BUCKET_NAME, AWS_ACCESS_KEY_ID,
 // AWS_SECRET_ACCESS_KEY), поэтому сервисы используют один .env.
-type S3Config struct {
-	Endpoint     string // например https://s3.selectel.ru
-	Region       string // например ru-1; по умолчанию us-east-1
-	Bucket       string // бакет по умолчанию для путей s3:///key
-	AccessKey    string
-	SecretKey    string
-	UsePathStyle bool // true — bucket/endpoint (MinIO, путь-стиль)
-}
+type S3Config = s3client.Config
 
 // S3InputSource загружает входные данные из S3 (s3://bucket/key).
 // Клиент создаётся лениво при первом обращении (и переиспользуется).
@@ -48,31 +40,7 @@ func NewS3InputSource(cfg S3Config) *S3InputSource { return &S3InputSource{Cfg: 
 
 func (s *S3InputSource) getClient(ctx context.Context) (*s3.Client, error) {
 	s.once.Do(func() {
-		region := s.Cfg.Region
-		if region == "" {
-			region = "us-east-1"
-		}
-		opts := []func(*awsconfig.LoadOptions) error{
-			awsconfig.WithRegion(region),
-			awsconfig.WithRetryMaxAttempts(1),
-		}
-		if s.Cfg.AccessKey != "" || s.Cfg.SecretKey != "" {
-			opts = append(opts, awsconfig.WithCredentialsProvider(
-				credentials.NewStaticCredentialsProvider(s.Cfg.AccessKey, s.Cfg.SecretKey, ""),
-			))
-		}
-		awsCfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
-		if err != nil {
-			s.cerr = fmt.Errorf("загрузка конфигурации AWS: %w", err)
-			return
-		}
-		s.client = s3.NewFromConfig(awsCfg, func(o *s3.Options) {
-			o.Region = region
-			if s.Cfg.Endpoint != "" {
-				o.BaseEndpoint = aws.String(s.Cfg.Endpoint)
-			}
-			o.UsePathStyle = s.Cfg.UsePathStyle
-		})
+		s.client, s.cerr = s3client.New(ctx, s.Cfg)
 	})
 	return s.client, s.cerr
 }
@@ -156,11 +124,6 @@ type MultiInputSource struct {
 // NewInputSource собирает MultiInputSource из конфигурации S3 (может быть пустой).
 func NewInputSource(cfg S3Config) MultiInputSource {
 	return MultiInputSource{S3: &S3InputSource{Cfg: cfg}}
-}
-
-// Enabled — настроен ли доступ к S3 (задан endpoint и ключи).
-func (c S3Config) Enabled() bool {
-	return c.Endpoint != "" && c.AccessKey != "" && c.SecretKey != ""
 }
 
 // Load реализует InputSource.

@@ -464,3 +464,94 @@ func TestMetricsUnacked(t *testing.T) {
 		t.Errorf("потеряны сообщения: %s", body)
 	}
 }
+
+// multipart-загрузка с S3-хранилищем: файл уходит в S3, input_path в
+// сообщении очереди — s3://bucket/<prefix>/uploads/<task_id>/<name>.
+func TestCreateTaskMultipartS3Store(t *testing.T) {
+	var mu sync.Mutex
+	objects := map[string][]byte{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/")
+		switch r.Method {
+		case http.MethodPut:
+			data, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			objects[key] = data
+			mu.Unlock()
+			w.Header().Set("ETag", `"1"`)
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			mu.Lock()
+			data, ok := objects[key]
+			mu.Unlock()
+			if !ok {
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `<?xml version="1.0"?><Error><Code>NoSuchKey</Code></Error>`)
+				return
+			}
+			w.Header().Set("ETag", `"1"`)
+			_, _ = w.Write(data)
+		}
+	}))
+	defer srv.Close()
+
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	env := map[string]string{
+		"AWS_S3_ENDPOINT": srv.URL, "AWS_S3_REGION": "ru-1", "AWS_S3_BUCKET_NAME": "bucket1",
+		"AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s", "AWS_S3_PATH_STYLE": "1",
+		"STORAGE_BACKEND": "s3", "S3_PREFIX": "imp",
+	}
+	cfg := config.Parse(func(k string) string { return env[k] })
+	store, err := impstore.NewStore(context.Background(), cfg.StorageBackend, cfg.StorageDir, cfg.S3Prefix, cfg.S3Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := &fakePub{}
+	s := NewServer(cfg, store, pub, logger)
+	h := s.Handler()
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "d7.zip")
+	_, _ = fw.Write([]byte("данные архива"))
+	_ = mw.WriteField("task_id", "s3-mp-1")
+	_ = mw.WriteField("sampling_rate", "2400")
+	_ = mw.Close()
+	req := httptest.NewRequest("POST", "/api/impedance/tasks", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("multipart S3: %d, тело: %s", w.Code, w.Body.String())
+	}
+	mu.Lock()
+	blob := objects["bucket1/imp/uploads/s3-mp-1/d7.zip"]
+	mu.Unlock()
+	if string(blob) != "данные архива" {
+		t.Fatalf("объект в S3: %q, все ключи: %v", blob, keys(objects))
+	}
+	if len(pub.tasks) != 1 {
+		t.Fatalf("нет публикации")
+	}
+	var msg impjob.Message
+	if err := json.Unmarshal(pub.tasks[0], &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.InputPath != "s3://bucket1/imp/uploads/s3-mp-1/d7.zip" || msg.Params.SamplingRate != 2400 {
+		t.Errorf("сообщение: %+v", msg)
+	}
+	// GET задачи читает её из S3-хранилища (объект создан S3Store).
+	if w := doJSON(t, h, "GET", "/api/impedance/tasks/s3-mp-1", nil); w.Code != http.StatusOK {
+		t.Fatalf("GET из S3Store: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func keys(m map[string][]byte) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

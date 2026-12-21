@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mtz_phoenix/internal/s3client"
 )
 
 // Config — параметры обоих сервисов (API и consumer). Каждый сервис читает
@@ -23,9 +25,11 @@ type Config struct {
 	MetricsAddr string // адрес /metrics консьюмера (cmd/consumer)
 
 	// Хранилище
-	StorageDir  string // корень файлового хранилища: tasks/ uploads/ results/
-	UploadDir   string // куда сохраняются загруженные через API файлы (по умолчанию StorageDir/uploads)
-	MaxUploadMB int64  // лимит размера загрузки
+	StorageBackend string // file (по умолчанию) | s3
+	StorageDir     string // корень файлового хранилища: tasks/ uploads/ results/
+	UploadDir      string // куда сохраняются загруженные через API файлы (по умолчанию StorageDir/uploads)
+	MaxUploadMB    int64  // лимит размера загрузки
+	S3Prefix       string // корневой префикс ключей в бакете при STORAGE_BACKEND=s3 (по умолчанию impedance)
 
 	// Обработка
 	MaxRetries     int             // сколько раз повторять временно упавшую задачу
@@ -50,18 +54,19 @@ type Config struct {
 // defaultConfig — значения по умолчанию.
 func defaultConfig() Config {
 	return Config{
-		RabbitMQURL:   "amqp://guest:guest@localhost:5672/",
-		RabbitMQQueue: "impedance_queue",
-		APIAddr:       ":8081",
-		MetricsAddr:   ":9090",
-		StorageDir:    "./data",
-		MaxUploadMB:   512,
-		MaxRetries:    5,
-		RetryDelays:   []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second, 2 * time.Minute, 5 * time.Minute},
-		Prefetch:      1,
-		ProcessingTTL: 5 * time.Minute,
-		ConsumerName:  "impedance-consumer",
-		LogLevel:      "info",
+		RabbitMQURL:    "amqp://guest:guest@localhost:5672/",
+		RabbitMQQueue:  "impedance_queue",
+		APIAddr:        ":8081",
+		MetricsAddr:    ":9090",
+		StorageBackend: "file",
+		StorageDir:     "./data",
+		MaxUploadMB:    512,
+		MaxRetries:     5,
+		RetryDelays:    []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second, 2 * time.Minute, 5 * time.Minute},
+		Prefetch:       1,
+		ProcessingTTL:  5 * time.Minute,
+		ConsumerName:   "impedance-consumer",
+		LogLevel:       "info",
 	}
 }
 
@@ -85,8 +90,14 @@ func Parse(getenv func(string) string) Config {
 	if v := env("METRICS_ADDR"); v != "" {
 		c.MetricsAddr = v
 	}
+	if v := env("STORAGE_BACKEND"); v != "" {
+		c.StorageBackend = v
+	}
 	if v := env("STORAGE_DIR"); v != "" {
 		c.StorageDir = v
+	}
+	if v := env("S3_PREFIX"); v != "" {
+		c.S3Prefix = v
 	}
 	c.UploadDir = c.StorageDir + "/uploads"
 	if v := env("UPLOAD_DIR"); v != "" {
@@ -141,6 +152,14 @@ func Parse(getenv func(string) string) Config {
 // S3Enabled — заданы ли endpoint и ключи доступа к S3.
 func (c Config) S3Enabled() bool {
 	return c.S3Endpoint != "" && c.S3AccessKey != "" && c.S3SecretKey != ""
+}
+
+// S3Config — параметры S3 для клиента/хранилища.
+func (c Config) S3Config() s3client.Config {
+	return s3client.Config{
+		Endpoint: c.S3Endpoint, Region: c.S3Region, Bucket: c.S3Bucket,
+		AccessKey: c.S3AccessKey, SecretKey: c.S3SecretKey, UsePathStyle: c.S3PathStyle,
+	}
 }
 
 // ParseDelays разбирает список задержек вида "5s,15s,45s,2m,5m".
