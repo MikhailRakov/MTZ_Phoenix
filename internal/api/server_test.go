@@ -1,0 +1,348 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"mtz_phoenix/internal/config"
+	"mtz_phoenix/internal/impstore"
+
+	"github.com/sirupsen/logrus"
+)
+
+type fakePub struct {
+	mu       sync.Mutex
+	tasks    [][]byte
+	ids      []string
+	events   []string
+	failTask bool
+}
+
+func (f *fakePub) PublishTask(ctx context.Context, body []byte, taskID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failTask {
+		return io.ErrUnexpectedEOF
+	}
+	f.tasks = append(f.tasks, append([]byte(nil), body...))
+	f.ids = append(f.ids, taskID)
+	return nil
+}
+func (f *fakePub) PublishEvent(ctx context.Context, taskID, status string, extra map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, taskID+":"+status)
+	return nil
+}
+func (f *fakePub) Close() error { return nil }
+
+func testServer(t *testing.T) (*Server, *fakePub, *impstore.FileStore) {
+	t.Helper()
+	store, err := impstore.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	cfg := config.Parse(func(string) string { return "" })
+	pub := &fakePub{}
+	s := NewServer(cfg, store, pub, logger)
+	return s, pub, store
+}
+
+func doJSON(t *testing.T, h http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, r)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestCreateTaskJSONAndGet(t *testing.T) {
+	s, pub, _ := testServer(t)
+	h := s.Handler()
+	w := doJSON(t, h, "POST", "/api/impedance/tasks", map[string]any{
+		"task_id": "t-json", "input_path": "/data/d7", "params": map[string]any{"sampling_rate": 150},
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("код: %d, тело: %s", w.Code, w.Body.String())
+	}
+	var created impstore.Task
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.TaskID != "t-json" || created.Status != impstore.StatusPending {
+		t.Fatalf("ответ: %+v", created)
+	}
+	if len(pub.tasks) != 1 || pub.ids[0] != "t-json" {
+		t.Fatalf("публикации: %v", pub.ids)
+	}
+	// Сообщение в очереди содержит task_id/input_path/params.
+	var msg map[string]any
+	if err := json.Unmarshal(pub.tasks[0], &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg["task_id"] != "t-json" || msg["input_path"] != "/data/d7" {
+		t.Fatalf("сообщение очереди: %s", pub.tasks[0])
+	}
+	// GET статус.
+	w = doJSON(t, h, "GET", "/api/impedance/tasks/t-json", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET: %d", w.Code)
+	}
+	// GET отсутствующей.
+	w = doJSON(t, h, "GET", "/api/impedance/tasks/nope", nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("GET nope: %d", w.Code)
+	}
+}
+
+func TestCreateTaskValidationErrors(t *testing.T) {
+	s, pub, _ := testServer(t)
+	h := s.Handler()
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{"пустой input_path", map[string]any{"task_id": "v1"}},
+		{"некорректный task_id", map[string]any{"task_id": "../x", "input_path": "/a"}},
+		{"segment_length не степень 2", map[string]any{"task_id": "v2", "input_path": "/a", "params": map[string]any{"segment_length": 1000}}},
+		{"robust_method", map[string]any{"task_id": "v3", "input_path": "/a", "params": map[string]any{"robust_method": "l1"}}},
+		{"отрицательный sampling_rate", map[string]any{"task_id": "v4", "input_path": "/a", "params": map[string]any{"sampling_rate": -5}}},
+	}
+	for _, c := range cases {
+		w := doJSON(t, h, "POST", "/api/impedance/tasks", c.body)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: код %d, ожидалось 400 (тело %s)", c.name, w.Code, w.Body.String())
+		}
+	}
+	if len(pub.tasks) != 0 {
+		t.Fatalf("при ошибках валидации ничего не должно публиковаться: %v", pub.ids)
+	}
+}
+
+func TestCreateTaskMultipart(t *testing.T) {
+	s, pub, store := testServer(t)
+	h := s.Handler()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "archive.zip")
+	_, _ = fw.Write([]byte("данные архива"))
+	_ = mw.WriteField("sampling_rate", "150")
+	_ = mw.WriteField("segment_length", "4096")
+	_ = mw.WriteField("task_id", "mp-1")
+	_ = mw.Close()
+	req := httptest.NewRequest("POST", "/api/impedance/tasks", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("multipart: %d, тело: %s", w.Code, w.Body.String())
+	}
+	if len(pub.tasks) != 1 {
+		t.Fatalf("нет публикации: %v", pub.ids)
+	}
+	saved := filepath.Join(store.UploadsDir(), "mp-1", "archive.zip")
+	if data, err := os.ReadFile(saved); err != nil || string(data) != "данные архива" {
+		t.Fatalf("сохранённый файл: %v, %q", err, data)
+	}
+	// GET /result пока pending → 409.
+	w = doJSON(t, h, "GET", "/api/impedance/tasks/mp-1/result", nil)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("result pending: %d", w.Code)
+	}
+}
+
+func TestCreateTaskIdempotentDone(t *testing.T) {
+	s, pub, store := testServer(t)
+	h := s.Handler()
+	ctx := context.Background()
+	if err := store.Create(ctx, &impstore.Task{TaskID: "done-1", Status: impstore.StatusDone}); err != nil {
+		t.Fatal(err)
+	}
+	w := doJSON(t, h, "POST", "/api/impedance/tasks", map[string]any{"task_id": "done-1", "input_path": "/a"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("идемпотентный POST: %d, тело: %s", w.Code, w.Body.String())
+	}
+	if len(pub.tasks) != 0 {
+		t.Fatalf("завершённая задача не должна публиковаться повторно: %v", pub.ids)
+	}
+}
+
+func TestPublishFailureReturns503(t *testing.T) {
+	s, pub, _ := testServer(t)
+	pub.failTask = true
+	h := s.Handler()
+	w := doJSON(t, h, "POST", "/api/impedance/tasks", map[string]any{"task_id": "fail-1", "input_path": "/a"})
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("код: %d, тело: %s", w.Code, w.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if body["task_id"] != "fail-1" || body["status"] != "pending" {
+		t.Fatalf("тело: %s", w.Body.String())
+	}
+}
+
+func TestGetResultProfilesFormat(t *testing.T) {
+	s, _, store := testServer(t)
+	h := s.Handler()
+	ctx := context.Background()
+	if err := store.Create(ctx, &impstore.Task{TaskID: "res-1", Status: impstore.StatusDone}); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{"task_id": "res-1", "status": "done", "profiles_dat": "> Full_Impedance\n1.0 A 0 0 0 0 0 ZXX 1 2 3\n"}
+	if _, err := store.SaveResult(ctx, "res-1", mustJSON(t, payload)); err != nil {
+		t.Fatal(err)
+	}
+	w := doJSON(t, h, "GET", "/api/impedance/tasks/res-1/result", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Full_Impedance") {
+		t.Fatalf("JSON result: %d %s", w.Code, w.Body.String())
+	}
+	w = doJSON(t, h, "GET", "/api/impedance/tasks/res-1/result?format=profiles", nil)
+	if w.Code != http.StatusOK || w.Body.String() != payload["profiles_dat"] {
+		t.Fatalf("profiles format: %d %q", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("content-type: %q", ct)
+	}
+	// failed → 409 с ошибкой.
+	if err := store.Create(ctx, &impstore.Task{TaskID: "res-fail", Status: impstore.StatusFailed, Error: "битые данные"}); err != nil {
+		t.Fatal(err)
+	}
+	w = doJSON(t, h, "GET", "/api/impedance/tasks/res-fail/result", nil)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "битые данные") {
+		t.Fatalf("failed result: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestCompleteCallbackSecret(t *testing.T) {
+	s, _, store := testServer(t)
+	s.Cfg.CallbackSecret = "секрет"
+	h := s.Handler()
+	ctx := context.Background()
+	if err := store.Create(ctx, &impstore.Task{TaskID: "cb-1", Status: impstore.StatusProcessing}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"status": "done", "summary": "ok", "result_key": "results/cb-1.json"})
+	req := httptest.NewRequest("POST", "/api/impedance/tasks/cb-1/complete", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("без секрета: %d", w.Code)
+	}
+	req = httptest.NewRequest("POST", "/api/impedance/tasks/cb-1/complete", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Callback-Secret", "секрет")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("с секретом: %d, тело: %s", w.Code, w.Body.String())
+	}
+	task, _ := store.Get(ctx, "cb-1")
+	if task.Status != impstore.StatusDone || task.ResultKey != "results/cb-1.json" {
+		t.Fatalf("задача после callback: %+v", task)
+	}
+	// неверный статус.
+	bad, _ := json.Marshal(map[string]any{"status": "weird"})
+	req = httptest.NewRequest("POST", "/api/impedance/tasks/cb-1/complete", bytes.NewReader(bad))
+	req.Header.Set("X-Callback-Secret", "секрет")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("неверный статус: %d", w.Code)
+	}
+}
+
+func TestSSEEvents(t *testing.T) {
+	s, _, store := testServer(t)
+	h := s.Handler()
+	ctx := context.Background()
+	if err := store.Create(ctx, &impstore.Task{TaskID: "sse-1", Status: impstore.StatusPending}); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(reqCtx, "GET", ts.URL+"/api/impedance/tasks/sse-1/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("content-type SSE: %q", ct)
+	}
+	// Читаем первое событие (текущий статус).
+	buf := make([]byte, 4096)
+	n, err := resp.Body.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(buf[:n]), "event: status") || !strings.Contains(string(buf[:n]), "pending") {
+		t.Fatalf("первое событие: %s", buf[:n])
+	}
+	// Меняем статус и публикуем событие — поток должен отдать done и закрыться.
+	_, _ = store.Update(ctx, "sse-1", func(tk *impstore.Task) error { tk.Status = impstore.StatusDone; return nil })
+	s.publishEvent(ctx, "sse-1", impstore.StatusDone)
+	var rest bytes.Buffer
+	_, _ = io.Copy(&rest, resp.Body)
+	if !strings.Contains(rest.String(), "done") {
+		t.Fatalf("событие done не получено: %q", rest.String())
+	}
+}
+
+func TestMetricsEndpoint(t *testing.T) {
+	s, _, _ := testServer(t)
+	h := s.Handler()
+	w := doJSON(t, h, "GET", "/api/impedance/metrics", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "impedance_tasks_created_total") {
+		t.Fatalf("metrics: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "impedance_consumer_processing_seconds_bucket") {
+		t.Fatalf("нет гистограммы: %s", w.Body.String())
+	}
+}
+
+func TestHealthzAndCORS(t *testing.T) {
+	s, _, _ := testServer(t)
+	h := s.Handler()
+	w := doJSON(t, h, "GET", "/healthz", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("healthz: %d", w.Code)
+	}
+	req := httptest.NewRequest("OPTIONS", "/api/impedance/tasks", nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNoContent || rr.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("CORS preflight: %d %v", rr.Code, rr.Header())
+	}
+}

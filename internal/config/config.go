@@ -1,0 +1,161 @@
+// Package config — конфигурация сервисов MTZ_Phoenix (API и консьюмер) из
+// переменных окружения. Все значения имеют безопасные значения по умолчанию,
+// чтобы `go run ./cmd/api` и `go run ./cmd/consumer` работали локально.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config — параметры обоих сервисов (API и consumer). Каждый сервис читает
+// только нужные ему поля.
+type Config struct {
+	// RabbitMQ
+	RabbitMQURL   string
+	RabbitMQQueue string // основная очередь задач (по умолчанию impedance_queue)
+
+	// HTTP
+	APIAddr     string // адрес API-сервиса (cmd/api)
+	MetricsAddr string // адрес /metrics консьюмера (cmd/consumer)
+
+	// Хранилище
+	StorageDir  string // корень файлового хранилища: tasks/ uploads/ results/
+	UploadDir   string // куда сохраняются загруженные через API файлы (по умолчанию StorageDir/uploads)
+	MaxUploadMB int64  // лимит размера загрузки
+
+	// Обработка
+	MaxRetries     int             // сколько раз повторять временно упавшую задачу
+	RetryDelays    []time.Duration // задержки TTL-retry-очереди: 5s, 15s, 45s, 2m, 5m
+	Prefetch       int             // prefetch_count консьюмера
+	ProcessingTTL  time.Duration   // «свежий» processing: другой воркер не трогает задачу
+	ConsumerName   string          // имя консьюмера в логах
+	CallbackSecret string          // если задан — проверяется заголовок X-Callback-Secret
+
+	// Логи
+	LogLevel string
+}
+
+// defaultConfig — значения по умолчанию.
+func defaultConfig() Config {
+	return Config{
+		RabbitMQURL:   "amqp://guest:guest@localhost:5672/",
+		RabbitMQQueue: "impedance_queue",
+		APIAddr:       ":8081",
+		MetricsAddr:   ":9090",
+		StorageDir:    "./data",
+		MaxUploadMB:   512,
+		MaxRetries:    5,
+		RetryDelays:   []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second, 2 * time.Minute, 5 * time.Minute},
+		Prefetch:      1,
+		ProcessingTTL: 5 * time.Minute,
+		ConsumerName:  "impedance-consumer",
+		LogLevel:      "info",
+	}
+}
+
+// Load читает конфигурацию из окружения процесса.
+func Load() Config { return Parse(os.Getenv) }
+
+// Parse строит конфигурацию из переданной функции окружения (удобно для тестов).
+func Parse(getenv func(string) string) Config {
+	c := defaultConfig()
+	env := func(key string) string { return strings.TrimSpace(getenv(key)) }
+
+	if v := env("RABBITMQ_URL"); v != "" {
+		c.RabbitMQURL = v
+	}
+	if v := env("RABBITMQ_QUEUE"); v != "" {
+		c.RabbitMQQueue = v
+	}
+	if v := env("API_ADDR"); v != "" {
+		c.APIAddr = v
+	}
+	if v := env("METRICS_ADDR"); v != "" {
+		c.MetricsAddr = v
+	}
+	if v := env("STORAGE_DIR"); v != "" {
+		c.StorageDir = v
+	}
+	c.UploadDir = c.StorageDir + "/uploads"
+	if v := env("UPLOAD_DIR"); v != "" {
+		c.UploadDir = v
+	}
+	if v := env("MAX_UPLOAD_MB"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			c.MaxUploadMB = n
+		}
+	}
+	if v := env("MAX_RETRIES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.MaxRetries = n
+		}
+	}
+	if v := env("RETRY_DELAYS"); v != "" {
+		if ds, err := ParseDelays(v); err == nil && len(ds) > 0 {
+			c.RetryDelays = ds
+		}
+	}
+	if v := env("CONSUMER_PREFETCH"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			c.Prefetch = n
+		}
+	}
+	if v := env("PROCESSING_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.ProcessingTTL = d
+		}
+	}
+	if v := env("CONSUMER_NAME"); v != "" {
+		c.ConsumerName = v
+	}
+	if v := env("CALLBACK_SECRET"); v != "" {
+		c.CallbackSecret = v
+	}
+	if v := env("LOG_LEVEL"); v != "" {
+		c.LogLevel = v
+	}
+	return c
+}
+
+// ParseDelays разбирает список задержек вида "5s,15s,45s,2m,5m".
+func ParseDelays(s string) ([]time.Duration, error) {
+	parts := strings.Split(s, ",")
+	out := make([]time.Duration, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		d, err := time.ParseDuration(p)
+		if err != nil {
+			return nil, fmt.Errorf("некорректная задержка %q: %w", p, err)
+		}
+		if d < 0 {
+			return nil, fmt.Errorf("отрицательная задержка %q", p)
+		}
+		out = append(out, d)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("пустой список задержек")
+	}
+	return out, nil
+}
+
+// RetryDelay возвращает задержку для попытки retryIndex (0-based);
+// если попыток больше, чем задержек — берётся последняя.
+func (c Config) RetryDelay(retryIndex int) time.Duration {
+	if len(c.RetryDelays) == 0 {
+		return 0
+	}
+	if retryIndex < 0 {
+		retryIndex = 0
+	}
+	if retryIndex >= len(c.RetryDelays) {
+		retryIndex = len(c.RetryDelays) - 1
+	}
+	return c.RetryDelays[retryIndex]
+}

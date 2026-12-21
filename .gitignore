@@ -8,3 +8,6 @@ mtz_phoenix_consumer
 
 # local env
 .env
+
+# local runtime data
+data/

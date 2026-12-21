@@ -178,14 +178,14 @@ MTZ_Phoenix/
 
 ## 7. Порядок работ (чек-лист)
 
-1. [ ] Убрать конфликтные маркеры README, `go mod init mtz_phoenix`, `pkg/logging`.
-2. [ ] `internal/impedance`: порт DSP + тесты (сверить с JS-эталоном).
-3. [ ] `internal/phoenix` (TBL/CLB/CLC парсеры, нужные для legacy-масштабирования).
-4. [ ] `internal/impstore` (интерфейс + FileStore/S3), `internal/impjob` (обработка, идемпотентность).
-5. [ ] `internal/rabbitmq` (очереди durable+DLX+retry, publish, consume с manual ack).
-6. [ ] `internal/api` + `cmd/api` (POST/GET/result/metrics/events).
-7. [ ] `cmd/consumer` (supervisor, reconnect, prefetch=1, метрики).
-8. [ ] Тесты (юнит + интеграционные skip без брокера + бенчмарки).
-9. [ ] Dockerfile, docker-compose, CI; README с env и алертами.
-10. [ ] `go build ./... && go vet ./... && go test ./...`; финальный отчёт (что сделано, как
+1. [x] Убрать конфликтные маркеры README, `go mod init mtz_phoenix`, `pkg/logging`.
+2. [x] `internal/impedance`: порт DSP + тесты (сверено с JS-эталоном на d7: 396 строк, отличия — последний знак).
+3. [x] `internal/phoenix` (TBL/CLB/CLC парсеры, нужные для legacy-масштабирования).
+4. [x] `internal/impstore` (интерфейс + FileStore/S3), `internal/impjob` (обработка, идемпотентность).
+5. [x] `internal/rabbitmq` (очереди durable+DLX+retry, publish, consume с manual ack).
+6. [x] `internal/api` + `cmd/api` (POST/GET/result/metrics/events).
+7. [x] `cmd/consumer` (supervisor, reconnect, prefetch=1, метрики).
+8. [x] Тесты (юнит + интеграционные skip без брокера + бенчмарки).
+9. [x] Dockerfile, docker-compose, CI; README с env и алертами.
+10. [x] `go build ./... && go vet ./... && go test ./...`; финальный отчёт (что сделано, как
     проверено, что осталось — по-русски).
