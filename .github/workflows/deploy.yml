@@ -61,11 +61,12 @@ jobs:
       contents: read
       packages: read
     env:
-      # Порты можно переопределить переменными репозитория (Settings → Variables):
-      # на одном хосте с mtz-server-dev порт 8081 может быть занят — задайте
-      # PHOENIX_API_ADDR=:8082 (и укажите этот адрес во фронтенде).
-      PHOENIX_API_ADDR: ${{ vars.PHOENIX_API_ADDR || ':8081' }}
-      PHOENIX_METRICS_ADDR: ${{ vars.PHOENIX_METRICS_ADDR || ':9090' }}
+      # На хосте self-hosted раннера mtz-server-dev из MTZ_S уже занимает :8081,
+      # поэтому в деплое по умолчанию API на :8082, метрики на :9091.
+      # Переопределяются переменными репозитория (Settings → Variables):
+      # PHOENIX_API_ADDR=:8081, PHOENIX_METRICS_ADDR=:9090.
+      PHOENIX_API_ADDR: ${{ vars.PHOENIX_API_ADDR || ':8082' }}
+      PHOENIX_METRICS_ADDR: ${{ vars.PHOENIX_METRICS_ADDR || ':9091' }}
       RABBITMQ_URL: ${{ secrets.RABBITMQ_URL }}
       AWS_S3_ENDPOINT: ${{ secrets.AWS_S3_ENDPOINT }}
       AWS_S3_REGION: ${{ secrets.AWS_S3_REGION }}
