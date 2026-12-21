@@ -70,13 +70,29 @@ func defaultConfig() Config {
 	}
 }
 
+// unquoteEnv снимает пробелы и одну пару окружающих кавычек ("..." или '...').
+// Нужно, потому что `docker run --env-file` (в отличие от docker compose)
+// НЕ снимает кавычки со значений: секрет, сохранённый в GitHub как
+// RABBITMQ_URL="amqp://...", попадает в процесс буквально вместе с кавычками.
+// Без этого amqp.Dial падает: first path segment in URL cannot contain colon.
+func unquoteEnv(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) >= 2 {
+		first, last := v[0], v[len(v)-1]
+		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+			v = strings.TrimSpace(v[1 : len(v)-1])
+		}
+	}
+	return v
+}
+
 // Load читает конфигурацию из окружения процесса.
 func Load() Config { return Parse(os.Getenv) }
 
 // Parse строит конфигурацию из переданной функции окружения (удобно для тестов).
 func Parse(getenv func(string) string) Config {
 	c := defaultConfig()
-	env := func(key string) string { return strings.TrimSpace(getenv(key)) }
+	env := func(key string) string { return unquoteEnv(getenv(key)) }
 
 	if v := env("RABBITMQ_URL"); v != "" {
 		c.RabbitMQURL = v

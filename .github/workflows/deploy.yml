@@ -83,16 +83,30 @@ jobs:
 
           echo "🔐 Создание .env файла из GitHub Secrets..."
           # Значения приходят через env: шага, поэтому спецсимволы не исполняются
-          # shell-ом; без отступов внутри heredoc, чтобы строгера строки KEY=VALUE
-          # были валидны для docker --env-file.
+          # shell-ом; без отступов внутри heredoc, чтобы строки KEY=VALUE были
+          # валидны для docker --env-file. docker run --env-file не снимает
+          # кавычки со значений, поэтому снимаем их здесь (секреты нередко
+          # сохранены как RABBITMQ_URL="amqp://...").
+          strip_quotes() {
+            local v="$1"
+            v="${v#"${v%%[![:space:]]*}"}"
+            v="${v%"${v##*[![:space:]]}"}"
+            if [ "${#v}" -ge 2 ]; then
+              case "$v" in
+                \"*\") v="${v:1:${#v}-2}" ;;
+                \'*\') v="${v:1:${#v}-2}" ;;
+              esac
+            fi
+            printf '%s' "$v"
+          }
           umask 077
           {
-            echo "RABBITMQ_URL=${RABBITMQ_URL}"
-            echo "AWS_S3_ENDPOINT=${AWS_S3_ENDPOINT}"
-            echo "AWS_S3_REGION=${AWS_S3_REGION}"
-            echo "AWS_S3_BUCKET_NAME=${AWS_S3_BUCKET_NAME}"
-            echo "AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}"
-            echo "AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}"
+            echo "RABBITMQ_URL=$(strip_quotes "${RABBITMQ_URL}")"
+            echo "AWS_S3_ENDPOINT=$(strip_quotes "${AWS_S3_ENDPOINT}")"
+            echo "AWS_S3_REGION=$(strip_quotes "${AWS_S3_REGION}")"
+            echo "AWS_S3_BUCKET_NAME=$(strip_quotes "${AWS_S3_BUCKET_NAME}")"
+            echo "AWS_ACCESS_KEY_ID=$(strip_quotes "${AWS_ACCESS_KEY_ID}")"
+            echo "AWS_SECRET_ACCESS_KEY=$(strip_quotes "${AWS_SECRET_ACCESS_KEY}")"
             echo "STORAGE_BACKEND=s3"
             echo "S3_PREFIX=impedance"
             echo "LOG_LEVEL=info"

@@ -172,3 +172,52 @@ func TestParseStorageBackend(t *testing.T) {
 		t.Errorf("S3Config: %+v", sc)
 	}
 }
+
+// TestParseUnquotesEnv — значения секретов из GitHub могут попасть в env
+// вместе с окружающими кавычками (docker run --env-file кавычки не снимает).
+// Тогда amqp.Dial падает на URL вида "\"amqp://...\"".
+func TestParseUnquotesEnv(t *testing.T) {
+	env := map[string]string{
+		"RABBITMQ_URL":          `"amqp://rakov:pw@100.127.58.86:5672/"`,
+		"AWS_S3_ENDPOINT":       `'https://s3.selectel.ru'`,
+		"AWS_S3_REGION":         ` "ru-1" `,
+		"AWS_S3_BUCKET_NAME":    `"user-files"`,
+		"AWS_ACCESS_KEY_ID":     `"key"`,
+		"AWS_SECRET_ACCESS_KEY": `"secret"`,
+		"STORAGE_BACKEND":       `"s3"`,
+		"PHOENIX_API_ADDR":      `":8082"`,
+		"API_ADDR":              `":8082"`,
+		"METRICS_ADDR":          `":9091"`,
+	}
+	c := Parse(func(k string) string { return env[k] })
+	if c.RabbitMQURL != "amqp://rakov:pw@100.127.58.86:5672/" {
+		t.Errorf("RABBITMQ_URL = %q", c.RabbitMQURL)
+	}
+	if c.S3Endpoint != "https://s3.selectel.ru" || c.S3Region != "ru-1" || c.S3Bucket != "user-files" {
+		t.Errorf("S3 = %+v", c.S3Config())
+	}
+	if c.S3AccessKey != "key" || c.S3SecretKey != "secret" || c.StorageBackend != "s3" {
+		t.Errorf("S3 creds/backend: %q %q %q", c.S3AccessKey, c.S3SecretKey, c.StorageBackend)
+	}
+	if c.APIAddr != ":8082" || c.MetricsAddr != ":9091" {
+		t.Errorf("адреса: %q %q", c.APIAddr, c.MetricsAddr)
+	}
+}
+
+func TestUnquoteEnv(t *testing.T) {
+	cases := map[string]string{
+		`"amqp://a:b@h:5672/"`: "amqp://a:b@h:5672/",
+		`'amqp://a:b@h:5672/'`: "amqp://a:b@h:5672/",
+		`  " x "  `:            "x",
+		`amqp://a:b@h:5672/`:   "amqp://a:b@h:5672/",
+		`"`:                    `"`,
+		`""`:                   "",
+		`x"`:                   `x"`,
+		`"x'`:                  `"x'`,
+	}
+	for in, want := range cases {
+		if got := unquoteEnv(in); got != want {
+			t.Errorf("unquoteEnv(%q) = %q, ожидалось %q", in, got, want)
+		}
+	}
+}
