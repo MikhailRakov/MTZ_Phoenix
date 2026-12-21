@@ -62,6 +62,10 @@ type Params struct {
 	Rotation      float64  `json:"rotation,omitempty"`
 	Stations      []string `json:"stations,omitempty"` // фильтр станций по коду
 	Header        string   `json:"header,omitempty"`
+	// CoordinateOverrides — правки координат станций из формы импорта:
+	// ключ — код станции (например "1332813A"), значения — поля, которые
+	// пользователь исправил перед отправкой архива.
+	CoordinateOverrides map[string]impedance.CoordOverride `json:"coordinate_overrides,omitempty"`
 }
 
 // WindowSizeEff — итоговый размер окна FFT (0 → авто).
@@ -98,6 +102,14 @@ func (p Params) Validate() error {
 	case "", "none", "ols", "mahalanobis":
 	default:
 		return fmt.Errorf("%w: robust_method %q не поддерживается (none|ols|mahalanobis)", ErrPermanent, p.RobustMethod)
+	}
+	for id, co := range p.CoordinateOverrides {
+		if co.Latitude != nil && (*co.Latitude < -90 || *co.Latitude > 90) {
+			return fmt.Errorf("%w: широта станции %s вне диапазона [-90, 90]", ErrPermanent, id)
+		}
+		if co.Longitude != nil && (*co.Longitude < -180 || *co.Longitude > 180) {
+			return fmt.Errorf("%w: долгота станции %s вне диапазона [-180, 180]", ErrPermanent, id)
+		}
 	}
 	return nil
 }
@@ -517,6 +529,9 @@ func paramsToMap(p Params) map[string]any {
 	if p.Header != "" {
 		m["header"] = p.Header
 	}
+	if len(p.CoordinateOverrides) > 0 {
+		m["coordinate_overrides"] = p.CoordinateOverrides
+	}
 	return m
 }
 
@@ -559,6 +574,13 @@ func (p *Processor) execute(ctx context.Context, msg Message) (*Result, error) {
 		},
 		ImpedanceScale: p.scale(),
 		Header:         msg.Params.Header,
+	}
+	if len(msg.Params.CoordinateOverrides) > 0 {
+		overrides := make(map[string]impedance.CoordOverride, len(msg.Params.CoordinateOverrides))
+		for id, co := range msg.Params.CoordinateOverrides {
+			overrides[strings.ToUpper(strings.TrimSpace(id))] = co
+		}
+		opts.CoordinateOverrides = overrides
 	}
 	if len(msg.Params.Stations) > 0 {
 		allow := map[string]bool{}

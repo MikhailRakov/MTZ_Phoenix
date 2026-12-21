@@ -100,7 +100,7 @@ func TestParseCalFileReal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cal.Rows) == 0 || (cal.RowSize != 32 && cal.RowSize != 128) {
+	if len(cal.Rows) == 0 || (cal.RowSize != 32 && cal.RowSize != 56 && cal.RowSize != 128) {
 		t.Fatalf("rows=%d rowSize=%d", len(cal.Rows), cal.RowSize)
 	}
 	curves := CalResponseCurves(cal)
@@ -124,6 +124,21 @@ func TestParseCalFileReal(t *testing.T) {
 	}
 	if len(clb.Rows) == 0 || clb.RowSize != 128 {
 		t.Fatalf("CLB: rows=%d rowSize=%d", len(clb.Rows), clb.RowSize)
+	}
+	// 56-байтовые строки (12 значений) — файлы 1339.CLB/1369.CLB из реальных съёмок;
+	// раньше парсер их отвергал («Не удалось определить структуру таблицы»).
+	clb56, err := ParseCalFile(readTestFile(t, "Cal", "1339.CLB"))
+	if err != nil {
+		t.Fatalf("1339.CLB: %v", err)
+	}
+	if clb56.RowSize != 56 || len(clb56.Rows) != 72 {
+		t.Fatalf("1339.CLB: rows=%d rowSize=%d, want 72/56", len(clb56.Rows), clb56.RowSize)
+	}
+	if len(clb56.Rows[0].Values) != 12 {
+		t.Fatalf("1339.CLB: values/row=%d, want 12", len(clb56.Rows[0].Values))
+	}
+	if len(CalResponseCurves(clb56)) == 0 {
+		t.Fatal("1339.CLB: нет кривых")
 	}
 	if _, err := ParseCalFile(make([]byte, 200)); err == nil || err != ErrCalStructure {
 		t.Fatalf("invalid: err=%v", err)

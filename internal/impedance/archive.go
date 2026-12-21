@@ -425,10 +425,10 @@ func BuildStationSpectra(station ArchiveStation, opts SpectraOpts) StationSpectr
 
 // CoordOverride — правки координат станции из формы.
 type CoordOverride struct {
-	Latitude    *float64
-	Longitude   *float64
-	Elevation   *float64
-	Declination *float64
+	Latitude    *float64 `json:"latitude,omitempty"`
+	Longitude   *float64 `json:"longitude,omitempty"`
+	Elevation   *float64 `json:"elevation,omitempty"`
+	Declination *float64 `json:"declination,omitempty"`
 }
 
 // Origin — точка плоской проекции lat/lon → x/y.

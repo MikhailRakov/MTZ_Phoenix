@@ -450,35 +450,41 @@ func MapViewForStations(stations []StationListItem) *MapView {
 
 const calHeaderSize = 132
 
+// detectCalRowSize определяет размер строки таблицы калибровки (.CLC/.CLB/.CLE).
+//
+// Формат строки: [type u8][pad u8 x2][flag u8][periodUs u32 LE][float32 values...],
+// то есть stride = 8 байт заголовка + N*4 байт значений. В реальных данных
+// встречаются stride 32 (8 значений), 56 (12 значений — файлы 1339.CLB/1369.CLB)
+// и 128 (30 значений). Тип строки ∈ {2,3,4,5}; поля flag и pad у разных
+// генераторов заполнены произвольно, поэтому единственный надёжный признак
+// границы строки — байт типа. Ищем минимальный stride (кратный 8), при котором
+// тело файла делится нацело и каждая строка имеет тип 2..5 (не менее 4 строк).
 func detectCalRowSize(bytes []byte) int {
-	validTypes := map[byte]bool{2: true, 3: true, 4: true, 5: true}
-	bestSize := 0
-	bestConsec := 0
 	body := len(bytes) - calHeaderSize
-	if body <= 0 {
+	if body < 32 {
 		return 0
 	}
-	for _, rowSize := range []int{32, 128} {
+	for rowSize := 8; rowSize <= 512; rowSize += 8 {
 		if body%rowSize != 0 {
 			continue
 		}
 		nrows := body / rowSize
-		consec := 0
+		if nrows < 4 {
+			continue
+		}
+		valid := true
 		for i := 0; i < nrows; i++ {
-			off := calHeaderSize + i*rowSize
-			t := bytes[off]
-			if validTypes[t] && bytes[off+1] == 0 && bytes[off+2] == 0 {
-				consec++
-			} else {
+			t := bytes[calHeaderSize+i*rowSize]
+			if t < 2 || t > 5 {
+				valid = false
 				break
 			}
 		}
-		if consec >= 4 && float64(consec) >= float64(nrows)*0.5 && consec > bestConsec {
-			bestConsec = consec
-			bestSize = rowSize
+		if valid {
+			return rowSize
 		}
 	}
-	return bestSize
+	return 0
 }
 
 // CalRow — одна строка таблицы калибровки.

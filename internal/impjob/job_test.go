@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"mtz_phoenix/internal/impedance"
 	"mtz_phoenix/internal/impstore"
 
 	"github.com/sirupsen/logrus"
@@ -251,6 +252,56 @@ func TestHandleStationFilter(t *testing.T) {
 	task, _ := store.Get(ctx, "filter-1")
 	if task.ResultSummary == nil || len(task.ResultSummary.Used) != 1 || task.ResultSummary.Used[0] != "1332813B" {
 		t.Fatalf("сводка: %+v", task.ResultSummary)
+	}
+}
+
+// TestHandleCoordinateOverrides — правка координат из формы доезжает до
+// результата: lat/lon станции в Profiles.dat и в StationResult заменяются.
+func TestHandleCoordinateOverrides(t *testing.T) {
+	d7 := realD7(t)
+	p, store := newTestProcessor(t)
+	ctx := context.Background()
+	lat, lon := 55.5, 37.25
+	msg := Message{TaskID: "coord-1", InputPath: d7, Params: Params{
+		Stations:            []string{"1332813A"},
+		CoordinateOverrides: map[string]impedance.CoordOverride{"1332813a": {Latitude: &lat, Longitude: &lon}},
+	}}
+	out, err := p.Handle(ctx, msg)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if !out.Ack || out.Status != impstore.StatusDone {
+		t.Fatalf("outcome: %+v", out)
+	}
+	data, err := store.LoadResult(ctx, "coord-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res Result
+	if err := json.Unmarshal(data, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Stations) != 1 {
+		t.Fatalf("станции: %+v", res.Stations)
+	}
+	st := res.Stations[0]
+	if st.Lat != lat || st.Lon != lon {
+		t.Fatalf("координаты станции не применены: lat=%v lon=%v", st.Lat, st.Lon)
+	}
+	if !strings.Contains(res.ProfilesDat, "55.5000") {
+		t.Fatalf("в Profiles.dat нет исправленной широты")
+	}
+}
+
+// TestCoordinateOverridesValidation — диапазон координат проверяется до постановки.
+func TestCoordinateOverridesValidation(t *testing.T) {
+	bad := Params{CoordinateOverrides: map[string]impedance.CoordOverride{"A": {Latitude: ptr(91)}}}
+	if err := bad.Validate(); err == nil || !errors.Is(err, ErrPermanent) {
+		t.Fatalf("ожидалась ErrPermanent: %v", err)
+	}
+	bad = Params{CoordinateOverrides: map[string]impedance.CoordOverride{"A": {Longitude: ptr(-181)}}}
+	if err := bad.Validate(); err == nil || !errors.Is(err, ErrPermanent) {
+		t.Fatalf("ожидалась ErrPermanent для долготы: %v", err)
 	}
 }
 
