@@ -225,6 +225,18 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "пустой input_path")
 		return
 	}
+	// s3://bucket/key — проверяем синтаксис сразу, чтобы клиент получил 400, а не
+	// задачу, которая упадёт на консьюмере.
+	if strings.HasPrefix(req.InputPath, "s3://") {
+		if _, _, err := impjob.ParseS3Path(req.InputPath, s.Cfg.S3Bucket); err != nil {
+			writeErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "impjob: permanent error: "))
+			return
+		}
+		if !s.Cfg.S3Enabled() {
+			writeErr(w, http.StatusBadRequest, "S3 не настроен: задайте AWS_S3_ENDPOINT, AWS_S3_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY")
+			return
+		}
+	}
 	if err := req.Params.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "impjob: permanent error: "))
 		return

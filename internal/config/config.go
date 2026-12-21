@@ -37,6 +37,14 @@ type Config struct {
 
 	// Логи
 	LogLevel string
+
+	// S3 (input_path вида s3://bucket/key); имена переменных как в MTZ_S
+	S3Endpoint  string // AWS_S3_ENDPOINT
+	S3Region    string // AWS_S3_REGION
+	S3Bucket    string // AWS_S3_BUCKET_NAME — бакет по умолчанию для s3:///key
+	S3AccessKey string // AWS_ACCESS_KEY_ID
+	S3SecretKey string // AWS_SECRET_ACCESS_KEY
+	S3PathStyle bool   // AWS_S3_PATH_STYLE=1 — path-style адресация (MinIO)
 }
 
 // defaultConfig — значения по умолчанию.
@@ -118,7 +126,21 @@ func Parse(getenv func(string) string) Config {
 	if v := env("LOG_LEVEL"); v != "" {
 		c.LogLevel = v
 	}
+	// S3: те же имена, что в MTZ_S, чтобы использовать общий .env.
+	c.S3Endpoint = env("AWS_S3_ENDPOINT")
+	c.S3Region = env("AWS_S3_REGION")
+	c.S3Bucket = env("AWS_S3_BUCKET_NAME")
+	c.S3AccessKey = env("AWS_ACCESS_KEY_ID")
+	c.S3SecretKey = env("AWS_SECRET_ACCESS_KEY")
+	if v := env("AWS_S3_PATH_STYLE"); v == "1" || strings.EqualFold(v, "true") {
+		c.S3PathStyle = true
+	}
 	return c
+}
+
+// S3Enabled — заданы ли endpoint и ключи доступа к S3.
+func (c Config) S3Enabled() bool {
+	return c.S3Endpoint != "" && c.S3AccessKey != "" && c.S3SecretKey != ""
 }
 
 // ParseDelays разбирает список задержек вида "5s,15s,45s,2m,5m".

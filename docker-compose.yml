@@ -30,6 +30,13 @@ services:
       STORAGE_DIR: /app/data
       MAX_UPLOAD_MB: "512"
       LOG_LEVEL: info
+      # S3 (input_path s3://bucket/key) — те же имена, что в MTZ_S:
+      AWS_S3_ENDPOINT: ${AWS_S3_ENDPOINT:-}
+      AWS_S3_REGION: ${AWS_S3_REGION:-}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_S3_PATH_STYLE: ${AWS_S3_PATH_STYLE:-}
     ports:
       - "8081:8081"
     volumes:
@@ -49,6 +56,12 @@ services:
       MAX_RETRIES: "5"
       CONSUMER_PREFETCH: "1"
       LOG_LEVEL: info
+      AWS_S3_ENDPOINT: ${AWS_S3_ENDPOINT:-}
+      AWS_S3_REGION: ${AWS_S3_REGION:-}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_S3_PATH_STYLE: ${AWS_S3_PATH_STYLE:-}
     ports:
       - "9090:9090"
     volumes:

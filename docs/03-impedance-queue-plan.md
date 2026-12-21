@@ -137,6 +137,11 @@ MTZ_Phoenix/
 }
 ```
 `input_path` поддерживает `s3://bucket/key` (AWS SDK) и локальный путь (`file://`/путь) — для тестов.
+Реализовано в `internal/impjob/s3source.go` (`S3InputSource` + `MultiInputSource`): переменные те же, что в MTZ_S
+(`AWS_S3_ENDPOINT`, `AWS_S3_REGION`, `AWS_S3_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+опционально `AWS_S3_PATH_STYLE=1`); `s3:///key` — бакет по умолчанию. Отсутствующий объект — временная ошибка
+(retry), `AccessDenied`/некорректный путь — постоянная. API проверяет синтаксис `s3://` и наличие настроек S3 при
+создании задачи (400). Тесты: `internal/impjob/s3source_test.go` (fake S3 на httptest), `internal/api/server_test.go`.
 
 ## 4. Тестирование
 

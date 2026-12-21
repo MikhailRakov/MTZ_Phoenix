@@ -89,6 +89,10 @@ curl -N localhost:8081/api/impedance/tasks/demo-1/events
 - Идемпотентность по `task_id`: `done` → ack без пересчёта; свежий `processing` (< `PROCESSING_TTL`) →
   ack (задачу обрабатывает другой воркер); `pending`/`failed`/устаревший `processing` → обработка.
   Статус занимается атомарно (read-modify-write под блокировкой задачи), поэтому несколько реплик безопасны.
+- Вход `input_path`: `s3://bucket/key` читается из S3-совместимого хранилища (те же `AWS_*` переменные, что в MTZ_S;
+  отсутствующий объект/бакет/сеть — временная ошибка → retry, `AccessDenied`/`InvalidAccessKeyId` — постоянная),
+  иначе локальный путь/`file://` (каталог упаковывается в zip на лету). Если `s3://` приходит при ненастроенном S3 —
+  постоянная ошибка с понятным текстом (API отклоняет такой POST сразу с 400).
 - Временная ошибка (вход не найден, ошибка диска/сети) → сообщение с `attempt+1` уходит в
   `impedance_retry` с TTL из `RETRY_DELAYS` (5s, 15s, 45s, 2m, 5m), затем возвращается в `impedance_queue`;
   после `MAX_RETRIES` попыток → `impedance_dead`, статус задачи `failed`.
@@ -119,6 +123,12 @@ curl -N localhost:8081/api/impedance/tasks/demo-1/events
 | `CONSUMER_NAME` | `impedance-consumer` | имя консьюмера |
 | `CALLBACK_SECRET` | — | секрет для `X-Callback-Secret` в `/complete` |
 | `LOG_LEVEL` | `info` | `debug|info|warn|error` |
+| `AWS_S3_ENDPOINT` | — | endpoint S3-совместимого хранилища (например `https://s3.selectel.ru`); без него `s3://`-входы отклоняются с 400 |
+| `AWS_S3_REGION` | `us-east-1` | регион S3 |
+| `AWS_S3_BUCKET_NAME` | — | бакет по умолчанию для `s3:///key` |
+| `AWS_ACCESS_KEY_ID` | — | ключ доступа S3 (static credentials) |
+| `AWS_SECRET_ACCESS_KEY` | — | секретный ключ S3 |
+| `AWS_S3_PATH_STYLE` | — | `1`/`true` — path-style адресация (MinIO, некоторые S3-совместимые хранилища) |
 
 В хранилище используется **общее** `STORAGE_DIR` для API и консьюмера (файловое хранилище; в docker-compose — том
 `phoenix_data`). Для замены на S3/PostgreSQL достаточно реализовать интерфейс `impstore.Store` и подменить

@@ -127,3 +127,32 @@ func TestRetryDelayIndexing(t *testing.T) {
 		t.Errorf("пустые задержки: %v", got)
 	}
 }
+
+func TestParseS3Env(t *testing.T) {
+	c := Parse(func(string) string { return "" })
+	if c.S3Enabled() {
+		t.Error("пустое окружение не должно включать S3")
+	}
+	env := map[string]string{
+		"AWS_S3_ENDPOINT":       "https://s3.selectel.ru",
+		"AWS_S3_REGION":         "ru-1",
+		"AWS_S3_BUCKET_NAME":    "mtz",
+		"AWS_ACCESS_KEY_ID":     "key",
+		"AWS_SECRET_ACCESS_KEY": "secret",
+		"AWS_S3_PATH_STYLE":     "1",
+	}
+	c = Parse(func(k string) string { return env[k] })
+	if !c.S3Enabled() {
+		t.Error("S3 должен быть включён")
+	}
+	if c.S3Endpoint != "https://s3.selectel.ru" || c.S3Region != "ru-1" || c.S3Bucket != "mtz" ||
+		c.S3AccessKey != "key" || c.S3SecretKey != "secret" || !c.S3PathStyle {
+		t.Errorf("S3-конфигурация: %+v", c)
+	}
+	// Без endpoint S3 выключен.
+	delete(env, "AWS_S3_ENDPOINT")
+	c = Parse(func(k string) string { return env[k] })
+	if c.S3Enabled() {
+		t.Error("без endpoint S3 должен быть выключен")
+	}
+}

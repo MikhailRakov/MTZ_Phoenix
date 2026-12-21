@@ -43,7 +43,13 @@ func main() {
 	}
 
 	proc := impjob.NewProcessor(store, logger)
-	proc.Source = impjob.LocalInputSource{}
+	// Входные данные: s3://bucket/key → S3 (те же AWS_* переменные, что в MTZ_S),
+	// иначе локальный путь / file://. Если S3 не настроен, s3:// вернёт понятную
+	// постоянную ошибку.
+	proc.Source = impjob.NewInputSource(impjob.S3Config{
+		Endpoint: cfg.S3Endpoint, Region: cfg.S3Region, Bucket: cfg.S3Bucket,
+		AccessKey: cfg.S3AccessKey, SecretKey: cfg.S3SecretKey, UsePathStyle: cfg.S3PathStyle,
+	})
 	proc.MaxRetry = cfg.MaxRetries
 	proc.Retry = cfg.RetryDelays
 	proc.TTL = cfg.ProcessingTTL

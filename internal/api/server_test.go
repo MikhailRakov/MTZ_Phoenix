@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"mtz_phoenix/internal/config"
+	"mtz_phoenix/internal/impjob"
 	"mtz_phoenix/internal/impstore"
 
 	"github.com/sirupsen/logrus"
@@ -344,5 +345,107 @@ func TestHealthzAndCORS(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNoContent || rr.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Fatalf("CORS preflight: %d %v", rr.Code, rr.Header())
+	}
+}
+
+// S3 input_path: без настроек S3 — 400 сразу (задача не создаётся).
+func TestCreateTaskS3NotConfigured(t *testing.T) {
+	s, _, _ := testServer(t)
+	h := s.Handler()
+	w := doJSON(t, h, "POST", "/api/impedance/tasks", map[string]any{
+		"task_id": "s3-1", "input_path": "s3://bucket/raw/a.zip",
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("код %d, ожидалось 400: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "S3 не настроен") {
+		t.Errorf("ответ: %s", w.Body.String())
+	}
+	// Некорректный s3-путь — тоже 400.
+	s2, _, _ := testServer(t)
+	h2 := s2.Handler()
+	w = doJSON(t, h2, "POST", "/api/impedance/tasks", map[string]any{"input_path": "s3://bucket"})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("плохой s3-путь: код %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// S3 input_path: с настроенным S3 задача создаётся и публикуется.
+func TestCreateTaskS3Configured(t *testing.T) {
+	store, err := impstore.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	env := map[string]string{
+		"AWS_S3_ENDPOINT":       "https://s3.example.test",
+		"AWS_S3_REGION":         "ru-1",
+		"AWS_S3_BUCKET_NAME":    "defbucket",
+		"AWS_ACCESS_KEY_ID":     "key",
+		"AWS_SECRET_ACCESS_KEY": "secret",
+	}
+	cfg := config.Parse(func(k string) string { return env[k] })
+	pub := &fakePub{}
+	s := NewServer(cfg, store, pub, logger)
+	h := s.Handler()
+	for _, path := range []string{"s3://bucket/raw/a.zip", "s3:///raw/b.zip"} {
+		w := doJSON(t, h, "POST", "/api/impedance/tasks", map[string]any{"input_path": path, "task_id": "s3-" + strings.TrimPrefix(strings.ReplaceAll(path, "/", "-"), "s3:-")})
+		if w.Code != http.StatusCreated {
+			t.Fatalf("путь %s: код %d: %s", path, w.Code, w.Body.String())
+		}
+	}
+	if len(pub.tasks) != 2 {
+		t.Errorf("опубликовано задач: %d", len(pub.tasks))
+	}
+	var msg map[string]any
+	if err := json.Unmarshal(pub.tasks[0], &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg["input_path"] != "s3://bucket/raw/a.zip" {
+		t.Errorf("input_path в сообщении: %v", msg["input_path"])
+	}
+}
+
+// input_path из s3:// передаётся в сообщение без изменений, параметры сохраняются.
+func TestCreateTaskS3MessageParams(t *testing.T) {
+	store, err := impstore.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	env := map[string]string{
+		"AWS_S3_ENDPOINT": "https://s3.example.test", "AWS_S3_REGION": "ru-1",
+		"AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s", "AWS_S3_BUCKET_NAME": "b",
+	}
+	cfg := config.Parse(func(k string) string { return env[k] })
+	pub := &fakePub{}
+	s := NewServer(cfg, store, pub, logger)
+	w := doJSON(t, s.Handler(), "POST", "/api/impedance/tasks", map[string]any{
+		"task_id": "s3-params", "input_path": "s3://b/raw/station.zip",
+		"params": map[string]any{"sampling_rate": 2400, "segment_length": 8192, "robust_method": "naive"},
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("неизвестный robust_method должен давать 400: %d %s", w.Code, w.Body.String())
+	}
+	w = doJSON(t, s.Handler(), "POST", "/api/impedance/tasks", map[string]any{
+		"task_id": "s3-params", "input_path": "s3://b/raw/station.zip",
+		"params": map[string]any{"sampling_rate": 2400, "segment_length": 8192, "robust_method": "ols", "overlap": 0.25},
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("код %d: %s", w.Code, w.Body.String())
+	}
+	if len(pub.tasks) != 1 {
+		t.Fatalf("опубликовано %d", len(pub.tasks))
+	}
+	var msg impjob.Message
+	if err := json.Unmarshal(pub.tasks[0], &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.InputPath != "s3://b/raw/station.zip" || msg.Params.SamplingRate != 2400 ||
+		msg.Params.SegmentLength != 8192 || msg.Params.RobustMethod != "ols" ||
+		msg.Params.Overlap == nil || *msg.Params.Overlap != 0.25 {
+		t.Errorf("сообщение: %+v", msg)
 	}
 }
