@@ -181,6 +181,27 @@ docker compose logs -f consumer
 `/app/api` и `/app/consumer`, non-root `appuser`, `CGO_ENABLED=0`.
 CI: `.github/workflows/ci.yml` — `go build/vet/test`, интеграционный job с RabbitMQ (сервис), сборка образа.
 
+### Деплой на GitHub Actions (self-hosted раннер `mtz_phoenix_runner`)
+
+`.github/workflows/deploy.yml` (push в `main` или ручной запуск) собирает образ
+`ghcr.io/mikhailrakov/mtz_phoenix/mtz-phoenix` на `ubuntu-latest` и деплоит на self-hosted раннер:
+создаёт `~/mtz-phoenix/.env` из GitHub Secrets (те же ключи, что в MTZ_MSQ: `RABBITMQ_URL`,
+`AWS_S3_ENDPOINT`, `AWS_S3_REGION`, `AWS_S3_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`),
+поднимает `mtz-phoenix-consumer` (`/app/consumer`, порт метрик `:9090`) и `mtz-phoenix-api`
+(`/app/api`, порт `:8081`), оба с `--network host --restart unless-stopped`. Подключение к RabbitMQ и S3 —
+только из секретов репозитория, в коде и `.env`-файлах репозитория их нет.
+
+- Секреты: `Settings → Secrets and variables → Actions → Repository secrets` (имена как в MTZ_MSQ).
+- Раннер: в репозитории зарегистрирован раннер `mtz_phoenix_runner`; workflow использует
+  `runs-on: self-hosted` (имя раннера не является меткой). Если раннеров на репозитории несколько —
+  добавьте метку `mtz_phoenix_runner` (`Settings → Actions → Runners → Edit labels`) и замените на
+  `runs-on: [self-hosted, mtz_phoenix_runner]`.
+- Порты конфликтуют с `mtz-server-dev` из MTZ_S (`-p 8081:8080` в `deploy-dev.yml`), если он на том же хосте:
+  задайте переменные репозитория `PHOENIX_API_ADDR=:8082` и/или `PHOENIX_METRICS_ADDR=:9091`
+  (`Settings → Secrets and variables → Actions → Variables`).
+- Хранилище в деплое — S3 (`STORAGE_BACKEND=s3`, `S3_PREFIX=impedance`): задачи, загрузки и результаты
+  в общем бакете, поэтому API и консьюмер не зависят от локального диска раннера.
+
 ## Алерты и эксплуатация
 
 - Растущая очередь: `impedance_queue_messages{queue="impedance_queue"}` > 100 в течение 5 минут +
