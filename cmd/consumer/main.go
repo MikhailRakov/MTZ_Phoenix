@@ -11,8 +11,8 @@
 //	consumer -input ./d7.zip
 //	consumer -input s3://bucket/raw/station.zip -output /tmp/Profiles.dat
 //
-// Параметры (как в сообщении очереди): -stations, -segment-length, -overlap,
-// -rotation, -header, -params params.json (JSON структуры impjob.Params).
+// Параметры: -stations, -segment-length, -overlap, -rotation, -header,
+// -params params.json (JSON структуры impjob.Params).
 package main
 
 import (
@@ -106,7 +106,7 @@ func main() {
 		logger.Fatalf("consumer: параметры: %v", err)
 	}
 
-	proc := impjob.NewProcessor(nil, logger)
+	proc := impjob.NewProcessor(logger)
 	proc.Scale = impjob.DefaultImpedanceScale
 	// Входные данные: s3://bucket/key → S3 (те же AWS_* переменные, что в MTZ_S),
 	// иначе локальный путь / file://.

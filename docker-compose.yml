@@ -1,64 +1,12 @@
-# Локальный/дев-стенд MTZ_Phoenix: RabbitMQ (management), API и консьюмер.
-#   docker compose up -d --build
-#   curl -s localhost:8081/healthz
-#   curl -s localhost:9090/metrics
-# Консьюмер можно масштабировать: docker compose up -d --scale consumer=3
+# Локальный/дев-стенд MTZ_Phoenix: автономный консьюмер Phoenix → Profiles.dat.
+#   docker compose run --rm consumer -input /data/d7 -output /data/Profiles.dat
+# Входные данные монтируются в /data; для s3:// нужны AWS_* переменные окружения.
 services:
-  rabbitmq:
-    image: rabbitmq:3.13-management-alpine
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-
-  api:
-    build: .
-    image: mtz-phoenix:local
-    command: ["/app/api"]
-    environment:
-      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672/
-      API_ADDR: ":8081"
-      STORAGE_DIR: /app/data
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-file}
-      S3_PREFIX: ${S3_PREFIX:-impedance}
-      MAX_UPLOAD_MB: "512"
-      LOG_LEVEL: info
-      # S3 (input_path s3://bucket/key) — те же имена, что в MTZ_S:
-      AWS_S3_ENDPOINT: ${AWS_S3_ENDPOINT:-}
-      AWS_S3_REGION: ${AWS_S3_REGION:-}
-      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-      AWS_S3_PATH_STYLE: ${AWS_S3_PATH_STYLE:-}
-    ports:
-      - "8081:8081"
-    volumes:
-      - phoenix_data:/app/data
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-
   consumer:
     build: .
     image: mtz-phoenix:local
-    command: ["/app/consumer"]
+    command: ["-input", "/data/d7", "-output", "/data/Profiles.dat"]
     environment:
-      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672/
-      METRICS_ADDR: ":9090"
-      STORAGE_DIR: /app/data
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-file}
-      S3_PREFIX: ${S3_PREFIX:-impedance}
-      MAX_RETRIES: "5"
-      CONSUMER_PREFETCH: "1"
       LOG_LEVEL: info
       AWS_S3_ENDPOINT: ${AWS_S3_ENDPOINT:-}
       AWS_S3_REGION: ${AWS_S3_REGION:-}
@@ -66,15 +14,5 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_S3_PATH_STYLE: ${AWS_S3_PATH_STYLE:-}
-    ports:
-      - "9090:9090"
     volumes:
-      - phoenix_data:/app/data
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-    restart: unless-stopped
-
-volumes:
-  rabbitmq_data:
-  phoenix_data:
+      - ./data:/data

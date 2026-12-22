@@ -1,6 +1,6 @@
 // Package s3client — построение клиента S3-совместимого хранилища из
 // параметров окружения. Используется и для чтения входных данных
-// (internal/impjob), и для хранилища задач/результатов (internal/impstore).
+// (internal/impjob).
 // Имена переменных окружения те же, что в MTZ_S: AWS_S3_ENDPOINT,
 // AWS_S3_REGION, AWS_S3_BUCKET_NAME, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
 // AWS_S3_PATH_STYLE.

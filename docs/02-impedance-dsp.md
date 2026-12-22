@@ -112,16 +112,13 @@
 - `stationFromChannels({channels, fs, frequencies, code, lat, lon, x, y, z, ...rest})` — сборка
   станции из временных рядов площадки → `{station, spectra}` (поля `zxx..zyy`, `coherence[]`, `error[]`).
 
-## 6. Параметры из задания (очередь impedance_queue) ↔ DSP
+## 6. Параметры CLI ↔ DSP
 
-Поля `params` сообщения очереди:
+Поля `params` (JSON-файл `-params` или флаги `cmd/consumer`):
 
 | Параметр | Смысл | Соответствие в DSP |
 |---|---|---|
-| `sampling_rate` | fs, Гц | `fs` в `estimateImpedanceSpectra` |
-| `notch_freq` | частота сети (50/60), режекция | **явного notch-фильтра в JS-модуле нет**; closest — `lowpassFir(x, cutoff)`; для 50 Гц режекции при необходимости добавить узкополосный FIR/comb (не менять эталон API без теста); на входе данные уже «приведены к гладкому виду» — notch часто не нужен |
 | `segment_length` | длина сегмента/окна | `windowSize` (N) — **должен быть степенью 2** для radix-2 FFT (иначе округлить/ошибка) |
-| `robust_method` | `mahalanobis` и др. | в JS-оценке **нет** итеративного robust-перевзвешивания (однократная Welch-оценка); параметр принять/сохранить; реализация robust — отдельная опция, не ломать эталонные тесты |
 
 Частоты: если не заданы — сетка логарифмическая (как `STANDARD_PERIODS` в `phoenixArchive.js`:
 10⁻⁴…10⁴ с шаг 0.2 декады, 41 период → f=1/T, по возрастанию) либо частоты по сетке бинов
@@ -129,7 +126,7 @@
 
 ## 7. Что портировать в Go (план)
 
-Пакет `MTZ_Phoenix/internal/impedance` (чистый, без HTTP/RabbitMQ):
+Пакет `MTZ_Phoenix/internal/impedance` (чистый, без HTTP):
 - `complex.go` — комплексная арифметика (можно `math/cmplx`), `MU0`, `IMPEDANCE_TO_AP3DMT`.
 - `formats.go` — `ParseNativeBin`, `ParseDecimatedBin`, `ParseLegacyTsn` (бинарный разбор:
   `encoding/binary`, без больших аллокаций; 24-битные отсчёты — чтение вручную).
