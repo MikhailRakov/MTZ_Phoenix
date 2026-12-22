@@ -544,6 +544,16 @@ func (p *Processor) fireCallback(ctx context.Context, url, taskID, status string
 	}
 }
 
+// Convert выполняет преобразование входа Phoenix в Profiles.dat (Result) без
+// очереди и без сохранения задачи в хранилище. Используется автономным
+// консьюмером (cmd/consumer).
+func (p *Processor) Convert(ctx context.Context, inputPath string, params Params) (*Result, error) {
+	if err := params.Validate(); err != nil {
+		return nil, err
+	}
+	return p.execute(ctx, Message{TaskID: "convert", InputPath: inputPath, Params: params})
+}
+
 // execute — сам расчёт: загрузка → архивы → Profiles.dat.
 func (p *Processor) execute(ctx context.Context, msg Message) (*Result, error) {
 	if msg.Params.RobustMethod == "mahalanobis" {
