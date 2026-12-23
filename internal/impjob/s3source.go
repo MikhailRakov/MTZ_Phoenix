@@ -16,8 +16,10 @@ import (
 	"github.com/aws/smithy-go"
 )
 
-// maxInputSize — верхний предел размера сырых данных (как LocalInputSource).
-const maxInputSize = 4 << 30 // 4 GiB
+// maxInputSize — верхний предел размера сырых данных, читаемых в память
+// воркером (как LocalInputSource). Согласован с лимитом загрузки MTZ_S
+// (1 GiB на raw-upload): защищает воркер от исчерпания памяти.
+const maxInputSize = 1 << 30 // 1 GiB
 
 // S3Config — параметры доступа к S3-совместимому хранилищу для input_path
 // вида s3://bucket/key. Имена переменных окружения такие же, как в MTZ_S

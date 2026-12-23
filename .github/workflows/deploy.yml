@@ -172,6 +172,8 @@ jobs:
           docker run -d \
             --name mtz-phoenix-consumer \
             --env-file "$ENV_FILE" \
+            --security-opt no-new-privileges:true \
+            --cap-drop ALL \
             --network host \
             --restart unless-stopped \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \

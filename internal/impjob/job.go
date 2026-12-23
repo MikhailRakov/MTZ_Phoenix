@@ -179,7 +179,7 @@ func (LocalInputSource) Load(ctx context.Context, inputPath string) (string, []b
 		}
 		return phoenix.BaseName(p) + ".zip", data, nil
 	}
-	if info.Size() > 4<<30 {
+	if info.Size() > maxInputSize {
 		return "", nil, fmt.Errorf("%w: файл слишком большой: %d байт", ErrPermanent, info.Size())
 	}
 	data, err := os.ReadFile(p)

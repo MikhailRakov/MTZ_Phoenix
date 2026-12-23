@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,29 @@ import (
 	"regexp"
 	"strings"
 )
+
+// Ограничения распаковки архивов (защита от zip-bomb / исчерпания памяти
+// воркера). Суммарный размер ограничен и входным лимитом maxInputSize.
+const (
+	maxArchiveEntries   = 10000
+	maxArchiveEntrySize = 256 << 20 // 256 MiB на одну запись
+	maxArchiveTotalSize = 1 << 30   // 1 GiB суммарно после распаковки
+)
+
+// errArchiveLimit — превышен один из лимитов распаковки.
+var errArchiveLimit = errors.New("превышен лимит распаковки архива")
+
+// readLimitedEntry читает запись архива, не позволяя ей превысить limit байт.
+func readLimitedEntry(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%w: запись больше %d байт", errArchiveLimit, limit)
+	}
+	return b, nil
+}
 
 // ArchiveEntry — файл внутри контейнера (zip/tar) или одиночный файл.
 type ArchiveEntry struct {
@@ -87,19 +111,33 @@ func ExpandArchive(name string, data []byte) ([]ArchiveEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("архив zip не читается: %w", err)
 		}
+		if len(zr.File) > maxArchiveEntries {
+			return nil, fmt.Errorf("%w: архив содержит слишком много файлов (%d, лимит %d)", errArchiveLimit, len(zr.File), maxArchiveEntries)
+		}
 		out := make([]ArchiveEntry, 0, len(zr.File))
+		var total int64
 		for _, f := range zr.File {
 			if f.FileInfo().IsDir() {
 				continue
+			}
+			if f.UncompressedSize64 > uint64(maxArchiveEntrySize) {
+				return nil, fmt.Errorf("%w: файл %q в архиве слишком большой (%d байт, лимит %d)", errArchiveLimit, f.Name, f.UncompressedSize64, int64(maxArchiveEntrySize))
 			}
 			rc, err := f.Open()
 			if err != nil {
 				continue
 			}
-			b, err := io.ReadAll(rc)
+			b, err := readLimitedEntry(rc, maxArchiveEntrySize)
 			_ = rc.Close()
 			if err != nil {
+				if errors.Is(err, errArchiveLimit) {
+					return nil, fmt.Errorf("%w: файл %q", err, f.Name)
+				}
 				continue
+			}
+			total += int64(len(b))
+			if total > maxArchiveTotalSize {
+				return nil, fmt.Errorf("%w: суммарный размер больше %d байт", errArchiveLimit, int64(maxArchiveTotalSize))
 			}
 			out = append(out, ArchiveEntry{Name: f.Name, Bytes: b})
 		}
@@ -107,6 +145,7 @@ func ExpandArchive(name string, data []byte) ([]ArchiveEntry, error) {
 	case isTar:
 		tr := tar.NewReader(bytes.NewReader(data))
 		var out []ArchiveEntry
+		var total int64
 		for {
 			hdr, err := tr.Next()
 			if err == io.EOF {
@@ -118,9 +157,22 @@ func ExpandArchive(name string, data []byte) ([]ArchiveEntry, error) {
 			if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
 				continue
 			}
-			b, err := io.ReadAll(tr)
+			if len(out) >= maxArchiveEntries {
+				return nil, fmt.Errorf("%w: архив содержит слишком много файлов (лимит %d)", errArchiveLimit, maxArchiveEntries)
+			}
+			if hdr.Size > maxArchiveEntrySize {
+				return nil, fmt.Errorf("%w: файл %q в архиве слишком большой (%d байт, лимит %d)", errArchiveLimit, hdr.Name, hdr.Size, int64(maxArchiveEntrySize))
+			}
+			b, err := readLimitedEntry(tr, maxArchiveEntrySize)
 			if err != nil {
+				if errors.Is(err, errArchiveLimit) {
+					return nil, fmt.Errorf("%w: файл %q", err, hdr.Name)
+				}
 				continue
+			}
+			total += int64(len(b))
+			if total > maxArchiveTotalSize {
+				return nil, fmt.Errorf("%w: суммарный размер больше %d байт", errArchiveLimit, int64(maxArchiveTotalSize))
 			}
 			out = append(out, ArchiveEntry{Name: hdr.Name, Bytes: b})
 		}
