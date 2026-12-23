@@ -1,15 +1,17 @@
-// cmd/consumer — консьюмер Phoenix, превращающий сырые данные Phoenix в
-// Profiles.dat.
+// cmd/consumer — CLI и RabbitMQ-консьюмер Phoenix, превращающий сырые данные
+// Phoenix в Profiles.dat.
 //
-// Консьюмер работает автономно: берёт вход (каталог/архив/файл Phoenix или
-// s3://bucket/key), прогоняет DSP-конвейер (временные ряды → тензор импеданса)
-// и записывает готовый Profiles.dat. Очередь RabbitMQ и API для этого не нужны.
+// Без -queue программа работает как автономная утилита: берёт вход
+// (каталог/архив/файл Phoenix или s3://bucket/key) и записывает Profiles.dat.
+// С -queue программа слушает phoenix_conversion_tasks, загружает вход по
+// s3_file_key и публикует результат в results/Profiles.dat решения.
 //
 // Примеры:
 //
 //	consumer -input ./d7 -output Profiles.dat
 //	consumer -input ./d7.zip
 //	consumer -input s3://bucket/raw/station.zip -output /tmp/Profiles.dat
+//	consumer -queue
 //
 // Параметры: -stations, -segment-length, -overlap, -rotation, -header,
 // -params params.json (JSON структуры impjob.Params).
@@ -18,13 +20,18 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"mtz_phoenix/internal/consumer"
 	"mtz_phoenix/internal/impjob"
 	"mtz_phoenix/internal/s3client"
 	"mtz_phoenix/pkg/logging"
@@ -57,7 +64,19 @@ func main() {
 	overlap := flag.Float64("overlap", -1, "перекрытие окон [0, 0.95] (по умолчанию 0.5)")
 	rotation := flag.Float64("rotation", 0, "поворот осей [−360, 360]")
 	header := flag.String("header", "", "заголовок в шапке Profiles.dat")
+	queueMode := flag.Bool("queue", false, "работать RabbitMQ-консьюмером очереди RABBITMQ_QUEUE (по умолчанию phoenix_conversion_tasks)")
 	flag.Parse()
+
+	if *queueMode {
+		if len(inputs) > 0 {
+			fmt.Fprintln(os.Stderr, "consumer: -queue нельзя сочетать с -input")
+			os.Exit(2)
+		}
+		if err := runQueueMode(); err != nil {
+			logger.Fatalf("consumer: %v", err)
+		}
+		return
+	}
 
 	if len(inputs) == 0 {
 		if env := os.Getenv("PHOENIX_INPUT"); env != "" {
@@ -110,11 +129,7 @@ func main() {
 	proc.Scale = impjob.DefaultImpedanceScale
 	// Входные данные: s3://bucket/key → S3 (те же AWS_* переменные, что в MTZ_S),
 	// иначе локальный путь / file://.
-	proc.Source = impjob.NewInputSource(s3client.Config{
-		Endpoint: os.Getenv("AWS_S3_ENDPOINT"), Region: os.Getenv("AWS_S3_REGION"),
-		Bucket: os.Getenv("AWS_S3_BUCKET_NAME"), AccessKey: os.Getenv("AWS_ACCESS_KEY_ID"),
-		SecretKey: os.Getenv("AWS_SECRET_ACCESS_KEY"), UsePathStyle: boolEnv("AWS_S3_PATH_STYLE"),
-	})
+	proc.Source = impjob.NewInputSource(envS3Config())
 
 	// Несколько входов: -output должен быть каталогом (или не задан).
 	outIsFile := len(inputs) == 1
@@ -151,6 +166,35 @@ func main() {
 		}
 	}
 	os.Exit(rc)
+}
+
+func runQueueMode() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	logger := logging.GetLogger()
+	bucket := strings.TrimSpace(unquoteEnv(os.Getenv("AWS_S3_BUCKET_NAME")))
+	s3cfg := envS3Config()
+	if !s3cfg.Enabled() || bucket == "" {
+		return errors.New("для -queue нужны AWS_S3_ENDPOINT, AWS_S3_BUCKET_NAME и AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY")
+	}
+	store, err := consumer.NewS3Store(ctx, s3cfg, bucket)
+	if err != nil {
+		return err
+	}
+	proc := impjob.NewProcessor(logger)
+	proc.Scale = impjob.DefaultImpedanceScale
+	proc.Source = impjob.NewInputSource(s3cfg)
+	svc := consumer.NewService(store, proc, bucket, logger)
+
+	runCfg := consumer.RunConfig{
+		RabbitURL:    unquoteEnv(os.Getenv("RABBITMQ_URL")),
+		Queue:        unquoteEnv(os.Getenv("RABBITMQ_QUEUE")),
+		ConsumerName: unquoteEnv(os.Getenv("CONSUMER_NAME")),
+		Prefetch:     intEnv("CONSUMER_PREFETCH", 1),
+		RetryDelay:   durationEnv("PHOENIX_RETRY_DELAY", 60*time.Second),
+	}
+	return consumer.Run(ctx, runCfg, svc, logger)
 }
 
 // outputPath выбирает путь файла Profiles.dat для входа in.
@@ -203,8 +247,50 @@ func splitList(s string) []string {
 }
 
 func boolEnv(key string) bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	v := strings.ToLower(strings.TrimSpace(unquoteEnv(os.Getenv(key))))
 	return v == "1" || v == "true"
+}
+
+func envS3Config() s3client.Config {
+	return s3client.Config{
+		Endpoint:     strings.TrimSpace(unquoteEnv(os.Getenv("AWS_S3_ENDPOINT"))),
+		Region:       strings.TrimSpace(unquoteEnv(os.Getenv("AWS_S3_REGION"))),
+		Bucket:       strings.TrimSpace(unquoteEnv(os.Getenv("AWS_S3_BUCKET_NAME"))),
+		AccessKey:    strings.TrimSpace(unquoteEnv(os.Getenv("AWS_ACCESS_KEY_ID"))),
+		SecretKey:    strings.TrimSpace(unquoteEnv(os.Getenv("AWS_SECRET_ACCESS_KEY"))),
+		UsePathStyle: boolEnv("AWS_S3_PATH_STYLE"),
+	}
+}
+
+func intEnv(key string, fallback int) int {
+	v, err := strconv.Atoi(strings.TrimSpace(unquoteEnv(os.Getenv(key))))
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func durationEnv(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(unquoteEnv(os.Getenv(key)))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
+}
+
+func unquoteEnv(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) >= 2 {
+		first, last := v[0], v[len(v)-1]
+		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+			v = strings.TrimSpace(v[1 : len(v)-1])
+		}
+	}
+	return v
 }
 
 // writeProfilesDat атомарно пишет файл Profiles.dat.

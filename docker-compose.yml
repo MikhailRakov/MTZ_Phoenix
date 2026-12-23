@@ -1,13 +1,19 @@
-# Локальный/дев-стенд MTZ_Phoenix: автономный консьюмер Phoenix → Profiles.dat.
+# Локальный/дев-стенд MTZ_Phoenix: RabbitMQ-консьюмер phoenix_conversion_tasks.
+#   RABBITMQ_URL=amqp://... docker compose up --build
+# Для разового автономного преобразования:
 #   docker compose run --rm consumer -input /data/d7 -output /data/Profiles.dat
-# Входные данные монтируются в /data; для s3:// нужны AWS_* переменные окружения.
 services:
   consumer:
     build: .
     image: mtz-phoenix:local
-    command: ["-input", "/data/d7", "-output", "/data/Profiles.dat"]
+    command: ["-queue"]
     environment:
       LOG_LEVEL: info
+      RABBITMQ_URL: ${RABBITMQ_URL:-}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-phoenix_conversion_tasks}
+      CONSUMER_NAME: ${CONSUMER_NAME:-mtz-phoenix-consumer}
+      CONSUMER_PREFETCH: ${CONSUMER_PREFETCH:-1}
+      PHOENIX_RETRY_DELAY: ${PHOENIX_RETRY_DELAY:-60s}
       AWS_S3_ENDPOINT: ${AWS_S3_ENDPOINT:-}
       AWS_S3_REGION: ${AWS_S3_REGION:-}
       AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-}

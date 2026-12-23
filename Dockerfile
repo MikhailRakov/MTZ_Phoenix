@@ -15,7 +15,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /out/consumer ./cmd/co
 # ====== Runtime stage ======
 FROM alpine:3.19
 
-RUN adduser -D -u 1000 appuser
+RUN apk add --no-cache ca-certificates \
+    && adduser -D -u 1000 appuser
 
 WORKDIR /app
 
@@ -25,4 +26,4 @@ RUN mkdir -p /app/data && chown -R appuser:appuser /app
 
 USER appuser
 
-CMD ["/app/consumer"]
+CMD ["/app/consumer", "-queue"]
